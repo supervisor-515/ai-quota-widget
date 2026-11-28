@@ -49,6 +49,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val snapshot: StateFlow<QuotaSnapshot> = store.snapshotFlow
     val settings: StateFlow<AppSettings> = store.settingsFlow
+    val viveEndsAtMs: StateFlow<Long> = com.quotapulse.app.service.ViveCodingService.endsAtEpochMs
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
@@ -365,6 +366,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pinCompactThreeWidget() {
         pinWidgetComponent(com.quotapulse.app.widget.CompactThreeWidgetProvider::class.java)
+    }
+
+    fun toggleViveCoding() {
+        val wasRunning = com.quotapulse.app.service.ViveCodingService.isRunningNow()
+        com.quotapulse.app.service.ViveCodingService.toggle(app)
+        _statusMessage.value = if (wasRunning) {
+            "Vive 코딩 모드를 중지했습니다"
+        } else {
+            "Vive 코딩 모드 시작! 2시간 동안 1분마다 한도를 갱신합니다."
+        }
+    }
+
+    fun requestAddViveQuickTile() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                val statusBarManager = app.getSystemService(android.app.StatusBarManager::class.java)
+                val component = ComponentName(app, com.quotapulse.app.service.ViveCodingTileService::class.java)
+                val icon = android.graphics.drawable.Icon.createWithResource(app, com.quotapulse.app.R.drawable.ic_tile_vive)
+                statusBarManager?.requestAddTileService(
+                    component,
+                    "Vive 코딩",
+                    icon,
+                    app.mainExecutor
+                ) { resultCode ->
+                    _statusMessage.value = when (resultCode) {
+                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
+                            "빠른 설정창에 'Vive 코딩' 버튼이 추가되었습니다!"
+                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
+                            "빠른 설정창에 이미 'Vive 코딩' 버튼이 추가되어 있습니다."
+                        else ->
+                            "상단바를 두 번 내려 빠른 설정 편집에서 'Vive 코딩'을 추가해 주세요."
+                    }
+                }
+            } catch (_: Exception) {
+                _statusMessage.value = "상단바를 두 번 내려 빠른 설정 편집에서 'Vive 코딩' 버튼을 추가해 주세요."
+            }
+        } else {
+            _statusMessage.value = "상단바를 두 번 내려 빠른 설정 편집(연필 아이콘)에서 'Vive 코딩' 버튼을 끌어다 놓으세요."
+        }
     }
 
     private fun pinWidgetComponent(widgetClass: Class<*>) {

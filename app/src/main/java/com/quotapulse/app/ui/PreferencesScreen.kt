@@ -39,8 +39,11 @@ import kotlin.math.roundToInt
 @Composable
 fun PreferencesScreen(
     settings: AppSettings,
+    viveEndsAtMs: Long,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
+    onToggleViveCoding: () -> Unit,
+    onAddViveQuickTile: () -> Unit,
     onDisplayMetricChange: (DisplayMetricMode) -> Unit,
     onSplitAntigravityChange: (Boolean) -> Unit,
     onRefreshIntervalChange: (Int) -> Unit,
@@ -53,6 +56,9 @@ fun PreferencesScreen(
     onPinSingleWidget: () -> Unit,
     onLoadDemo: () -> Unit
 ) {
+    val nowMs = System.currentTimeMillis()
+    val viveActive = viveEndsAtMs > nowMs
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -66,10 +72,52 @@ fun PreferencesScreen(
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
-                text = "홈 화면 위젯 레이아웃, 백그라운드 동기화 주기, 푸시 알림을 설정합니다.",
+                text = "홈 화면 위젯 레이아웃, Vive 코딩 모드, 백그라운드 동기화, 푸시 알림을 설정합니다.",
                 color = TextMuted,
                 fontSize = 12.sp
             )
+        }
+
+        // 0. Vive 코딩 모드 (2시간 · 1분 갱신 + 빠른 설정창 버튼)
+        item {
+            val badge = if (viveActive) {
+                val remMin = ((viveEndsAtMs - nowMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+                "${com.quotapulse.app.service.ViveCodingService.formatRemainingMinutes(remMin)} 남음"
+            } else {
+                "꺼짐"
+            }
+            SectionCard(
+                title = "⚡ Vive 코딩 모드 (2시간 · 1분 갱신)",
+                badgeText = badge,
+                badgeColor = if (viveActive) CodexColor else TextMuted
+            ) {
+                Text(
+                    text = "상단 빠른 설정창의 'Vive 코딩' 버튼을 누르면 알림을 띄우고 2시간 동안 1분마다 위젯을 자동 업데이트한 뒤 자동 종료됩니다.",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+                Button(
+                    onClick = onToggleViveCoding,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (viveActive) WarnColor else CodexColor
+                    )
+                ) {
+                    Text(
+                        text = if (viveActive) "Vive 코딩 모드 중지" else "Vive 코딩 지금 시작 (2시간 · 1분 갱신)",
+                        color = Color(0xFF041C14),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                OutlinedButton(
+                    onClick = onAddViveQuickTile,
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, GeminiColor)
+                ) {
+                    Text("상단 빠른 설정창에 'Vive 코딩' 버튼 추가", color = GeminiColor)
+                }
+            }
         }
 
         // 1. Add Home Screen Widgets

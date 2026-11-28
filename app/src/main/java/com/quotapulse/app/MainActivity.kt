@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
                 val codexOAuthPending by vm.codexOAuthPending.collectAsState()
                 val isScanningLan by vm.isScanningLan.collectAsState()
                 val discoveredBridges by vm.discoveredBridges.collectAsState()
+                val viveEndsAtMs by vm.viveEndsAtMs.collectAsState()
 
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 var hasNotifPerm by remember { mutableStateOf(vm.hasNotificationPermission()) }
@@ -172,12 +173,15 @@ class MainActivity : ComponentActivity() {
                             )
                             2 -> PreferencesScreen(
                                 settings = settings,
+                                viveEndsAtMs = viveEndsAtMs,
                                 hasNotificationPermission = hasNotifPerm,
                                 onRequestNotificationPermission = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
                                 },
+                                onToggleViveCoding = { vm.toggleViveCoding() },
+                                onAddViveQuickTile = { vm.requestAddViveQuickTile() },
                                 onDisplayMetricChange = { vm.updateDisplayMetricMode(it) },
                                 onSplitAntigravityChange = { vm.updateSplitAntigravity(it) },
                                 onRefreshIntervalChange = { vm.updateRefreshInterval(it) },
