@@ -91,7 +91,7 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.btn_widget_refresh, refreshPi)
 
             // Row 1: Codex
-            val codex = snapshot[ProviderId.CODEX]
+            val codex = snapshot[ProviderId.CODEX].withAutoResetApplied(now)
             bindRow(
                 views = views,
                 titleId = R.id.tv_codex_name,
@@ -112,7 +112,7 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
             )
 
             // Row 2: Claude Code
-            val claude = snapshot[ProviderId.CLAUDE]
+            val claude = snapshot[ProviderId.CLAUDE].withAutoResetApplied(now)
             bindRow(
                 views = views,
                 titleId = R.id.tv_claude_name,
@@ -133,7 +133,7 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
             )
 
             // Row 3 & 4: Antigravity (split Gemini + Claude/GPT or combined)
-            val agy = snapshot[ProviderId.ANTIGRAVITY]
+            val agy = snapshot[ProviderId.ANTIGRAVITY].withAutoResetApplied(now)
             if (settings.splitAntigravityGroups) {
                 views.setViewVisibility(R.id.row_agy_secondary, View.VISIBLE)
                 bindRow(

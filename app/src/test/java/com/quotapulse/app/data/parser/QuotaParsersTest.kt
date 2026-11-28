@@ -176,4 +176,29 @@ class QuotaParsersTest {
         // Combined summary picks the most constrained group (Claude/GPT at 88% used)
         assertEquals(88.0, worst5h.usedPercent, 0.01)
     }
+
+    @Test
+    fun parseAntigravityTextPaste_parsesGroupsAndResetTimers() {
+        val sample = """
+            Gemini group: Weekly 99.5% (resets in 104h 26m), Five Hour 80% (resets in 3h 10m)
+            Claude/GPT group: Weekly 64% (resets in 2d 5h), Five Hour 15% (resets in 45m)
+        """.trimIndent()
+
+        val now = 1_790_000_000_000L
+        val quota = QuotaParsers.parseAntigravityTextPaste(sample, inputIsRemaining = true, nowEpochMs = now)
+        assertNotNull(quota)
+        assertEquals(ProviderStatus.OK, quota!!.status)
+        assertEquals(4, quota.windows.size)
+
+        val g5 = quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!
+        val cg5 = quota.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT")!!
+        assertEquals(20.0, g5.usedPercent, 0.01) // 80% remaining -> 20% used
+        assertEquals(85.0, cg5.usedPercent, 0.01) // 15% remaining -> 85% used
+        assertEquals(now + 45 * 60_000L, cg5.resetsAtEpochMs)
+
+        // When reset timestamp elapses offline, auto-reset projects usage back to 0% (100% remaining)
+        val afterReset = quota.withAutoResetApplied(now + 46 * 60_000L)
+        assertEquals(0.0, afterReset.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT")!!.usedPercent, 0.01)
+        assertEquals(20.0, afterReset.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!.usedPercent, 0.01)
+    }
 }

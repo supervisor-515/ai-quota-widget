@@ -85,6 +85,18 @@ data class QuotaWindow(
             DisplayMetricMode.REMAINING -> remainingPercent
             DisplayMetricMode.USED -> clampedUsedPercent
         }
+
+    /**
+     * When offline/PC-off and resetsAt has already passed, project the window as reset (0% used / 100% remaining).
+     */
+    fun withAutoResetApplied(nowEpochMs: Long = System.currentTimeMillis()): QuotaWindow {
+        val resetAt = resetsAtEpochMs ?: return this
+        return if (nowEpochMs >= resetAt && clampedUsedPercent > 0.0) {
+            copy(usedPercent = 0.0, resetText = "리셋됨")
+        } else {
+            this
+        }
+    }
 }
 
 @Serializable
@@ -99,6 +111,15 @@ data class ProviderQuota(
     val errorMessage: String? = null,
     val limitReached: Boolean = false
 ) {
+    fun withAutoResetApplied(nowEpochMs: Long = System.currentTimeMillis()): ProviderQuota {
+        if (windows.isEmpty()) return this
+        val projected = windows.map { it.withAutoResetApplied(nowEpochMs) }
+        return copy(
+            windows = projected,
+            limitReached = projected.any { it.clampedUsedPercent >= 100.0 }
+        )
+    }
+
     fun windowFor(kind: WindowKind, group: String? = null): QuotaWindow? {
         val candidates = windows.filter { w ->
             w.kind == kind && (group == null || w.group.equals(group, ignoreCase = true))

@@ -55,9 +55,9 @@ class SingleProviderWidgetProvider : AppWidgetProvider() {
             val snapshot = app.store.loadSnapshot()
             val settings = app.store.loadSettings()
             val target = app.store.loadSingleWidgetTarget(appWidgetId)
-            val quota = snapshot[target.provider]
             val mode = settings.displayMetricMode
             val now = System.currentTimeMillis()
+            val quota = snapshot[target.provider].withAutoResetApplied(now)
 
             val brandColor = when (target) {
                 SingleWidgetTarget.CODEX -> WidgetBarRenderer.COLOR_CODEX

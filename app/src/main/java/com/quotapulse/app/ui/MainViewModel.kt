@@ -11,7 +11,16 @@ import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.DataSourceMode
 import com.quotapulse.app.data.model.DisplayMetricMode
 import com.quotapulse.app.data.model.ProviderId
+import com.quotapulse.app.data.model.ProviderQuota
+import com.quotapulse.app.data.model.ProviderStatus
 import com.quotapulse.app.data.model.QuotaSnapshot
+import com.quotapulse.app.data.model.QuotaWindow
+import com.quotapulse.app.data.model.WindowKind
+import com.quotapulse.app.data.network.CodexOAuthManager
+import com.quotapulse.app.data.network.DiscoveredBridge
+import com.quotapulse.app.data.network.LanBridgeScanner
+import com.quotapulse.app.data.network.OAuthFlowSession
+import com.quotapulse.app.data.parser.QuotaParsers
 import com.quotapulse.app.data.storage.SecurePrefs
 import com.quotapulse.app.widget.AllQuotaWidgetProvider
 import com.quotapulse.app.widget.SingleProviderWidgetProvider
@@ -35,6 +44,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as QuotaPulseApp
     private val store = app.store
     private val repo = app.repository
+    private val codexOAuth = CodexOAuthManager(store.secure)
 
     val snapshot: StateFlow<QuotaSnapshot> = store.snapshotFlow
     val settings: StateFlow<AppSettings> = store.settingsFlow
@@ -50,6 +60,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _credentials = MutableStateFlow(readCredentialStatus())
     val credentials: StateFlow<CredentialStatus> = _credentials.asStateFlow()
+
+    private val _codexOAuthPending = MutableStateFlow(false)
+    val codexOAuthPending: StateFlow<Boolean> = _codexOAuthPending.asStateFlow()
+    private var pendingOAuthSession: OAuthFlowSession? = null
+
+    private val _isScanningLan = MutableStateFlow(false)
+    val isScanningLan: StateFlow<Boolean> = _isScanningLan.asStateFlow()
+
+    private val _discoveredBridges = MutableStateFlow<List<DiscoveredBridge>>(emptyList())
+    val discoveredBridges: StateFlow<List<DiscoveredBridge>> = _discoveredBridges.asStateFlow()
+
+    override fun onCleared() {
+        codexOAuth.cancelServer()
+        super.onCleared()
+    }
 
     fun clearStatusMessage() {
         _statusMessage.value = null
@@ -78,6 +103,138 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.loadSampleDemoSnapshot()
         WidgetUpdater.updateAllWidgets(app)
         _statusMessage.value = "샘플 데이터를 적용했습니다. 홈 화면 위젯에서도 바로 미리볼 수 있습니다."
+    }
+
+    fun startCodexBrowserOAuth(openUrlInBrowser: (String) -> Unit) {
+        val session = codexOAuth.createSession()
+        pendingOAuthSession = session
+        _codexOAuthPending.value = true
+
+        viewModelScope.launch {
+            val res = codexOAuth.awaitCallbackAndExchange(session)
+            _codexOAuthPending.value = false
+            _statusMessage.value = res.message
+            if (res.success) {
+                pendingOAuthSession = null
+                reloadCredentialStatus()
+                refreshNow()
+            }
+        }
+
+        openUrlInBrowser(session.authorizeUrl)
+    }
+
+    fun completeCodexOAuthManualUrl(callbackUrl: String) {
+        val session = pendingOAuthSession ?: run {
+            _statusMessage.value = "먼저 'ChatGPT 브라우저 로그인' 버튼을 눌러 주세요"
+            return
+        }
+        codexOAuth.cancelServer()
+        viewModelScope.launch {
+            val res = codexOAuth.completeFromRedirectUrl(callbackUrl, session)
+            _codexOAuthPending.value = false
+            _statusMessage.value = res.message
+            if (res.success) {
+                pendingOAuthSession = null
+                reloadCredentialStatus()
+                refreshNow()
+            }
+        }
+    }
+
+    fun scanLanForBridges() {
+        if (_isScanningLan.value) return
+        viewModelScope.launch {
+            _isScanningLan.value = true
+            _discoveredBridges.value = emptyList()
+            try {
+                val found = LanBridgeScanner.scan()
+                _discoveredBridges.value = found
+                _statusMessage.value = if (found.isEmpty()) {
+                    "같은 Wi-Fi에서 실행 중인 PC 브릿지를 찾지 못했습니다"
+                } else {
+                    "PC 브릿지 ${found.size}개를 찾았습니다! 탭하여 바로 연결하세요."
+                }
+            } finally {
+                _isScanningLan.value = false
+            }
+        }
+    }
+
+    fun applyAntigravityPaste(rawText: String, isRemaining: Boolean): Boolean {
+        val parsed = QuotaParsers.parseAntigravityTextPaste(rawText, inputIsRemaining = isRemaining)
+        if (parsed == null) {
+            _statusMessage.value = "텍스트에서 퍼센트(%)와 5h/주간 정보를 찾지 못했습니다. 예시 형식을 확인해 주세요."
+            return false
+        }
+        repo.saveManualAntigravityQuota(parsed)
+        _statusMessage.value = "Antigravity 한도(${parsed.windows.size}개 항목)를 저장하고 위젯을 갱신했습니다"
+        return true
+    }
+
+    fun saveAntigravityManualValues(
+        gemini5hRemaining: Int,
+        gemini5hResetDuration: String,
+        gemini7dRemaining: Int,
+        gemini7dResetDuration: String,
+        cg5hRemaining: Int,
+        cg5hResetDuration: String,
+        cg7dRemaining: Int,
+        cg7dResetDuration: String
+    ) {
+        val now = System.currentTimeMillis()
+        val g5Reset = QuotaParsers.parseDurationToMs(gemini5hResetDuration)?.let { now + it }
+            ?: (now + 5L * 3600_000L)
+        val g7Reset = QuotaParsers.parseDurationToMs(gemini7dResetDuration)?.let { now + it }
+            ?: (now + 7L * 86400_000L)
+        val c5Reset = QuotaParsers.parseDurationToMs(cg5hResetDuration)?.let { now + it }
+            ?: (now + 5L * 3600_000L)
+        val c7Reset = QuotaParsers.parseDurationToMs(cg7dResetDuration)?.let { now + it }
+            ?: (now + 7L * 86400_000L)
+
+        val quota = ProviderQuota(
+            provider = ProviderId.ANTIGRAVITY,
+            status = ProviderStatus.OK,
+            planLabel = "수동 추적",
+            sourceUsed = "manual",
+            windows = listOf(
+                QuotaWindow(
+                    id = "gemini_5h",
+                    label = "Gemini 5h",
+                    group = "Gemini",
+                    kind = WindowKind.FIVE_HOUR,
+                    usedPercent = (100 - gemini5hRemaining).coerceIn(0, 100).toDouble(),
+                    resetsAtEpochMs = g5Reset
+                ),
+                QuotaWindow(
+                    id = "gemini_weekly",
+                    label = "Gemini 주간",
+                    group = "Gemini",
+                    kind = WindowKind.WEEKLY,
+                    usedPercent = (100 - gemini7dRemaining).coerceIn(0, 100).toDouble(),
+                    resetsAtEpochMs = g7Reset
+                ),
+                QuotaWindow(
+                    id = "claude_gpt_5h",
+                    label = "Claude/GPT 5h",
+                    group = "Claude/GPT",
+                    kind = WindowKind.FIVE_HOUR,
+                    usedPercent = (100 - cg5hRemaining).coerceIn(0, 100).toDouble(),
+                    resetsAtEpochMs = c5Reset
+                ),
+                QuotaWindow(
+                    id = "claude_gpt_weekly",
+                    label = "Claude/GPT 주간",
+                    group = "Claude/GPT",
+                    kind = WindowKind.WEEKLY,
+                    usedPercent = (100 - cg7dRemaining).coerceIn(0, 100).toDouble(),
+                    resetsAtEpochMs = c7Reset
+                )
+            ),
+            updatedAtEpochMs = now
+        )
+        repo.saveManualAntigravityQuota(quota)
+        _statusMessage.value = "Antigravity 한도를 저장했습니다 (리셋 시간 도달 시 자동 100% 복구)"
     }
 
     fun updateSourceMode(mode: DataSourceMode) {

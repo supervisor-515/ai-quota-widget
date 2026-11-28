@@ -1,6 +1,8 @@
 package com.quotapulse.app
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -32,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.quotapulse.app.ui.AntigravityQuickInputDialog
 import com.quotapulse.app.ui.ConnectionsScreen
 import com.quotapulse.app.ui.DashboardScreen
 import com.quotapulse.app.ui.MainViewModel
@@ -57,9 +60,13 @@ class MainActivity : ComponentActivity() {
                 val statusMessage by vm.statusMessage.collectAsState()
                 val bridgeTestResult by vm.bridgeTestResult.collectAsState()
                 val credentials by vm.credentials.collectAsState()
+                val codexOAuthPending by vm.codexOAuthPending.collectAsState()
+                val isScanningLan by vm.isScanningLan.collectAsState()
+                val discoveredBridges by vm.discoveredBridges.collectAsState()
 
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 var hasNotifPerm by remember { mutableStateOf(vm.hasNotificationPermission()) }
+                var showAgyDialog by remember { mutableStateOf(false) }
                 val snackbarHostState = remember { SnackbarHostState() }
 
                 val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -81,6 +88,16 @@ class MainActivity : ComponentActivity() {
                     val msg = statusMessage ?: return@LaunchedEffect
                     snackbarHostState.showSnackbar(msg)
                     vm.clearStatusMessage()
+                }
+
+                if (showAgyDialog) {
+                    AntigravityQuickInputDialog(
+                        onDismiss = { showAgyDialog = false },
+                        onApplyPaste = { text, isRem -> vm.applyAntigravityPaste(text, isRem) },
+                        onApplyManual = { g5, g5r, g7, g7r, c5, c5r, c7, c7r ->
+                            vm.saveAntigravityManualValues(g5, g5r, g7, g7r, c5, c5r, c7, c7r)
+                        }
+                    )
                 }
 
                 Scaffold(
@@ -121,23 +138,36 @@ class MainActivity : ComponentActivity() {
                                 isRefreshing = isRefreshing,
                                 onRefresh = { vm.refreshNow() },
                                 onLoadDemo = { vm.loadDemoPreview() },
-                                onNavigateConnections = { selectedTab = 1 }
+                                onNavigateConnections = { selectedTab = 1 },
+                                onQuickInputAntigravity = { showAgyDialog = true }
                             )
                             1 -> ConnectionsScreen(
                                 settings = settings,
                                 credentials = credentials,
                                 bridgeTestResult = bridgeTestResult,
+                                codexOAuthPending = codexOAuthPending,
+                                isScanningLan = isScanningLan,
+                                discoveredBridges = discoveredBridges,
                                 onSelectSourceMode = { vm.updateSourceMode(it) },
                                 onSaveBridge = { url, token -> vm.saveBridgeConfig(url, token) },
                                 onTestBridge = { url, token -> vm.testBridge(url, token) },
                                 onClearBridge = { vm.clearBridgeConfig() },
+                                onScanLanBridges = { vm.scanLanForBridges() },
+                                onStartCodexBrowserOAuth = {
+                                    vm.startCodexBrowserOAuth { authUrl ->
+                                        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
+                                        context.startActivity(browserIntent)
+                                    }
+                                },
+                                onCompleteCodexOAuthManualUrl = { vm.completeCodexOAuthManualUrl(it) },
                                 onLaunchWebLogin = { provider ->
                                     webLoginLauncher.launch(WebLoginActivity.createIntent(context, provider))
                                 },
                                 onSaveCodexTokens = { a, r, id -> vm.saveCodexTokens(a, r, id) },
                                 onClearCodex = { vm.clearCodexCredentials() },
                                 onSaveClaudeTokens = { sk, oa -> vm.saveClaudeCredentials(sk, oa) },
-                                onClearClaude = { vm.clearClaudeCredentials() }
+                                onClearClaude = { vm.clearClaudeCredentials() },
+                                onOpenAntigravityQuickInput = { showAgyDialog = true }
                             )
                             2 -> PreferencesScreen(
                                 settings = settings,

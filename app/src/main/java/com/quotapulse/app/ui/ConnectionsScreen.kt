@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -41,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.DataSourceMode
 import com.quotapulse.app.data.model.ProviderId
+import com.quotapulse.app.data.network.DiscoveredBridge
 import com.quotapulse.app.ui.theme.BorderSubtle
 import com.quotapulse.app.ui.theme.CardSurface
 import com.quotapulse.app.ui.theme.CardSurfaceAlt
@@ -52,26 +55,35 @@ import com.quotapulse.app.ui.theme.IndigoColor
 import com.quotapulse.app.ui.theme.TextMuted
 import com.quotapulse.app.ui.theme.TextPrimary
 import com.quotapulse.app.ui.theme.TextSecondary
+import com.quotapulse.app.ui.theme.WarnColor
 
 @Composable
 fun ConnectionsScreen(
     settings: AppSettings,
     credentials: CredentialStatus,
     bridgeTestResult: String?,
+    codexOAuthPending: Boolean,
+    isScanningLan: Boolean,
+    discoveredBridges: List<DiscoveredBridge>,
     onSelectSourceMode: (DataSourceMode) -> Unit,
     onSaveBridge: (url: String, token: String) -> Unit,
     onTestBridge: (url: String, token: String) -> Unit,
     onClearBridge: () -> Unit,
+    onScanLanBridges: () -> Unit,
+    onStartCodexBrowserOAuth: () -> Unit,
+    onCompleteCodexOAuthManualUrl: (String) -> Unit,
     onLaunchWebLogin: (ProviderId) -> Unit,
     onSaveCodexTokens: (access: String, refresh: String, accountId: String) -> Unit,
     onClearCodex: () -> Unit,
     onSaveClaudeTokens: (sessionKey: String, oauthToken: String) -> Unit,
-    onClearClaude: () -> Unit
+    onClearClaude: () -> Unit,
+    onOpenAntigravityQuickInput: () -> Unit
 ) {
     var bridgeUrl by remember(settings.bridgeBaseUrl) { mutableStateOf(settings.bridgeBaseUrl) }
     var bridgeToken by remember { mutableStateOf("") }
 
     var showCodexManual by remember { mutableStateOf(false) }
+    var codexCallbackUrl by remember { mutableStateOf("") }
     var codexAccess by remember { mutableStateOf("") }
     var codexRefresh by remember { mutableStateOf("") }
     var codexAccountId by remember { mutableStateOf("") }
@@ -99,145 +111,12 @@ fun ConnectionsScreen(
             )
         }
 
-        // 1. Hybrid Data Source Mode
-        item {
-            SectionCard(title = "데이터 수집 모드") {
-                DataSourceMode.entries.forEach { mode ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectSourceMode(mode) }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        RadioButton(
-                            selected = settings.sourceMode == mode,
-                            onClick = { onSelectSourceMode(mode) }
-                        )
-                        Column(modifier = Modifier.padding(top = 10.dp)) {
-                            Text(
-                                text = mode.label,
-                                color = TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = mode.description,
-                                color = TextMuted,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. PC Bridge / CodexBar serve
-        item {
-            SectionCard(
-                title = "PC 브릿지 / CodexBar 연동",
-                badgeText = if (settings.bridgeBaseUrl.isNotBlank()) "URL 설정됨" else "미설정",
-                badgeColor = if (settings.bridgeBaseUrl.isNotBlank()) GeminiColor else TextMuted
-            ) {
-                Text(
-                    text = "Codex · Claude · Antigravity(agy) 3개 모두 가장 안정적으로 동기화합니다. repo의 bridge/quotapulse_bridge.py 또는 codexbar serve 주소(LAN / Tailscale)를 입력하세요.",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
-                )
-                OutlinedTextField(
-                    value = bridgeUrl,
-                    onValueChange = { bridgeUrl = it },
-                    label = { Text("브릿지 URL (예: http://100.x.y.z:8765)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = bridgeToken,
-                    onValueChange = { bridgeToken = it },
-                    label = {
-                        Text(
-                            if (credentials.hasBridgeToken) "Bearer 토큰 (저장됨 · 변경 시만 입력)"
-                            else "Bearer 토큰 (선택)"
-                        )
-                    },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedButton(
-                        onClick = { onTestBridge(bridgeUrl, bridgeToken) },
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, GeminiColor)
-                    ) {
-                        Text("연결 테스트", color = GeminiColor)
-                    }
-                    Button(
-                        onClick = {
-                            onSaveBridge(bridgeUrl, bridgeToken)
-                            bridgeToken = ""
-                        },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = GeminiColor)
-                    ) {
-                        Text("저장", color = Color(0xFF04131E), fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                if (!bridgeTestResult.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = CardSurfaceAlt,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = bridgeTestResult,
-                            color = TextSecondary,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF0E1420),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "PC 실행 예시:\npython3 bridge/quotapulse_bridge.py --port 8765\n또는:\ncodexbar serve --host 0.0.0.0 --port 8080 --dashboard-token TOKEN",
-                        color = TextMuted,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        lineHeight = 15.sp,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-
-                if (settings.bridgeBaseUrl.isNotBlank() || credentials.hasBridgeToken) {
-                    TextButton(onClick = {
-                        bridgeUrl = ""
-                        bridgeToken = ""
-                        onClearBridge()
-                    }) {
-                        Text("브릿지 설정 초기화", color = DangerColor, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-
-        // 3. Codex Direct
+        // 1. Codex Direct (Browser OAuth PKCE first + fixed WebView)
         item {
             val statusLabel = when {
-                credentials.hasCodexCookie && credentials.hasCodexOAuth -> "웹+OAuth 연동됨"
-                credentials.hasCodexCookie -> "웹 로그인 연동됨"
+                credentials.hasCodexCookie && credentials.hasCodexOAuth -> "브라우저+웹 연동됨"
                 credentials.hasCodexOAuth -> "OAuth 연동됨"
+                credentials.hasCodexCookie -> "웹 로그인 연동됨"
                 else -> "미연동"
             }
             SectionCard(
@@ -245,12 +124,66 @@ fun ConnectionsScreen(
                 badgeText = statusLabel,
                 badgeColor = if (credentials.hasCodexCookie || credentials.hasCodexOAuth) CodexColor else TextMuted
             ) {
+                Text(
+                    text = "시스템 Chrome 브라우저로 정식 Codex OAuth 로그인을 진행하면 Google/Apple/이메일 계정 모두 바로 연동되고 자동 갱신됩니다.",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
                 Button(
-                    onClick = { onLaunchWebLogin(ProviderId.CODEX) },
+                    onClick = onStartCodexBrowserOAuth,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = CodexColor)
                 ) {
-                    Text("ChatGPT 웹 로그인 (WebView)", color = Color(0xFF041C14), fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (codexOAuthPending) "브라우저 로그인 대기 중... (다시 열기)" else "ChatGPT 브라우저 로그인 (추천)",
+                        color = Color(0xFF041C14),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (codexOAuthPending) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = CardSurfaceAlt,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "브라우저에서 로그인하면 자동으로 완료됩니다. 만약 브라우저가 '연결할 수 없음(localhost:1455)' 화면에 멈추면 주소창 URL을 복사해 아래에 붙여넣으세요.",
+                                color = WarnColor,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp
+                            )
+                            OutlinedTextField(
+                                value = codexCallbackUrl,
+                                onValueChange = { codexCallbackUrl = it },
+                                label = { Text("http://localhost:1455/auth/callback?code=... 붙여넣기") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    onCompleteCodexOAuthManualUrl(codexCallbackUrl)
+                                    codexCallbackUrl = ""
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("콜백 URL로 로그인 완료")
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { onLaunchWebLogin(ProviderId.CODEX) },
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Text("인앱 WebView 로그인 (보조)", color = TextSecondary)
                 }
 
                 Row(
@@ -260,7 +193,7 @@ fun ConnectionsScreen(
                     TextButton(onClick = { showCodexManual = !showCodexManual }) {
                         Text(
                             if (showCodexManual) "CLI OAuth 직접 입력 닫기 ▲" else "CLI OAuth 토큰 직접 입력 ▼",
-                            color = TextSecondary,
+                            color = TextMuted,
                             fontSize = 12.sp
                         )
                     }
@@ -274,7 +207,7 @@ fun ConnectionsScreen(
                 AnimatedVisibility(visible = showCodexManual) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "PC의 ~/.codex/auth.json 에서 tokens.access_token / refresh_token 을 붙여넣으면 자동 갱신됩니다.",
+                            text = "PC의 ~/.codex/auth.json 에서 tokens.access_token / refresh_token 을 붙여넣을 수도 있습니다.",
                             color = TextMuted,
                             fontSize = 11.sp
                         )
@@ -318,7 +251,7 @@ fun ConnectionsScreen(
             }
         }
 
-        // 4. Claude Code Direct
+        // 2. Claude Code Direct
         item {
             val statusLabel = when {
                 credentials.hasClaudeCookie && credentials.hasClaudeOAuth -> "웹+OAuth 연동됨"
@@ -397,19 +330,189 @@ fun ConnectionsScreen(
             }
         }
 
-        // 5. Antigravity (agy) Info
+        // 3. Antigravity (agy) — Quick Phone Tracking + PC Bridge info
         item {
             SectionCard(
-                title = "Antigravity (agy) 연동 안내",
-                badgeText = "PC 브릿지 전용",
+                title = "Antigravity (agy) 연동",
+                badgeText = "자동 리셋 지원",
                 badgeColor = IndigoColor
             ) {
                 Text(
-                    text = "Google Antigravity 정책상 서드파티 모바일 앱에서 OAuth 토큰을 직접 재사용하는 것은 계정 정지 위험이 있습니다.\n\n대신 위 'PC 브릿지 / CodexBar 연동'을 연결하면 PC의 로컬 Antigravity(agy) 상태에서 Gemini 그룹(5h·주간)과 Claude/GPT 그룹(5h·주간) 한도를 안전하고 정확하게 받아와 홈 화면 위젯에 표시합니다.",
+                    text = "Antigravity는 공식 모바일 웹 API가 없고 Google 정책상 서드파티 OAuth 토큰 직접 재사용이 금지되어 있습니다.\n\n• PC 없이 바로 쓰기: 아래 'AGY 빠른 입력 / 붙여넣기'로 현재 한도와 리셋 시간을 입력하면 리셋 카운트다운과 자동 100% 복구·푸시 알림이 폰 단독으로 동작합니다.\n• 실시간 자동 동기화: 아래 PC 브릿지(또는 CodexBar serve)를 연결하면 PC 실행 중 자동 갱신되고, PC가 꺼져도 캐시와 자동 리셋이 유지됩니다.",
                     color = TextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 18.sp
                 )
+                Button(
+                    onClick = onOpenAntigravityQuickInput,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = IndigoColor)
+                ) {
+                    Text("AGY 빠른 입력 / /usage 붙여넣기", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // 4. PC Bridge / CodexBar serve + LAN Auto-Discovery
+        item {
+            SectionCard(
+                title = "PC 브릿지 / CodexBar 연동 (선택)",
+                badgeText = if (settings.bridgeBaseUrl.isNotBlank()) "URL 설정됨" else "미설정",
+                badgeColor = if (settings.bridgeBaseUrl.isNotBlank()) GeminiColor else TextMuted
+            ) {
+                Text(
+                    text = "PC에서 quotapulse_bridge.py 또는 codexbar serve를 실행하면 Antigravity 포함 3개 한도를 자동 동기화합니다.",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+
+                OutlinedButton(
+                    onClick = onScanLanBridges,
+                    enabled = !isScanningLan,
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, GeminiColor)
+                ) {
+                    if (isScanningLan) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = GeminiColor
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("같은 Wi-Fi에서 PC 브릿지 찾는 중...", color = GeminiColor)
+                    } else {
+                        Text("같은 Wi-Fi에서 PC 브릿지 자동 찾기", color = GeminiColor)
+                    }
+                }
+
+                if (discoveredBridges.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        discoveredBridges.forEach { found ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = CardSurfaceAlt,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { bridgeUrl = found.url }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(found.label, color = GeminiColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text(found.url, color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                    }
+                                    Text("선택", color = GeminiColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = bridgeUrl,
+                    onValueChange = { bridgeUrl = it },
+                    label = { Text("브릿지 URL (예: http://192.168.0.10:8765)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = bridgeToken,
+                    onValueChange = { bridgeToken = it },
+                    label = {
+                        Text(
+                            if (credentials.hasBridgeToken) "Bearer 토큰 (저장됨 · 변경 시만 입력)"
+                            else "Bearer 토큰 (선택)"
+                        )
+                    },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = { onTestBridge(bridgeUrl, bridgeToken) },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, GeminiColor)
+                    ) {
+                        Text("연결 테스트", color = GeminiColor)
+                    }
+                    Button(
+                        onClick = {
+                            onSaveBridge(bridgeUrl, bridgeToken)
+                            bridgeToken = ""
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = GeminiColor)
+                    ) {
+                        Text("저장", color = Color(0xFF04131E), fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (!bridgeTestResult.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CardSurfaceAlt,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = bridgeTestResult,
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                if (settings.bridgeBaseUrl.isNotBlank() || credentials.hasBridgeToken) {
+                    TextButton(onClick = {
+                        bridgeUrl = ""
+                        bridgeToken = ""
+                        onClearBridge()
+                    }) {
+                        Text("브릿지 설정 초기화", color = DangerColor, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        // 5. Hybrid Data Source Mode
+        item {
+            SectionCard(title = "데이터 수집 모드") {
+                DataSourceMode.entries.forEach { mode ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectSourceMode(mode) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        RadioButton(
+                            selected = settings.sourceMode == mode,
+                            onClick = { onSelectSourceMode(mode) }
+                        )
+                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                            Text(
+                                text = mode.label,
+                                color = TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = mode.description,
+                                color = TextMuted,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+                }
             }
         }
 

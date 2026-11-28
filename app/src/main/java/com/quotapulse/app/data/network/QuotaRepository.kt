@@ -157,11 +157,17 @@ class QuotaRepository(
         bridgeResult: BridgeFetchResult?,
         previous: ProviderQuota
     ): ProviderQuota {
+        val now = System.currentTimeMillis()
+        val projectedPrev = previous.withAutoResetApplied(now)
+
         if (mode == DataSourceMode.DIRECT_ONLY) {
+            if (projectedPrev.sourceUsed == "manual" && projectedPrev.windows.isNotEmpty()) {
+                return projectedPrev.copy(status = ProviderStatus.OK)
+            }
             return ProviderQuota(
                 provider = ProviderId.ANTIGRAVITY,
                 status = ProviderStatus.NOT_CONFIGURED,
-                errorMessage = "Antigravity(agy)는 Google ToS 준수를 위해 PC 브릿지 또는 CodexBar 연동이 필요합니다"
+                errorMessage = "Antigravity(agy)는 PC 브릿지 또는 'AGY 빠른 입력'으로 추적할 수 있습니다"
             )
         }
 
@@ -170,18 +176,22 @@ class QuotaRepository(
             return fromBridge
         }
 
+        if (projectedPrev.sourceUsed == "manual" && projectedPrev.windows.isNotEmpty()) {
+            return projectedPrev.copy(status = ProviderStatus.OK)
+        }
+
         if (!bridgeConfigured) {
             return ProviderQuota(
                 provider = ProviderId.ANTIGRAVITY,
                 status = ProviderStatus.NOT_CONFIGURED,
-                errorMessage = "PC 브릿지(또는 CodexBar serve) 연결 시 Gemini · Claude/GPT 한도가 표시됩니다"
+                errorMessage = "PC 브릿지 연결 또는 'AGY 빠른 입력 / 붙여넣기'로 한도와 리셋 타이머를 추적하세요"
             )
         }
 
         val err = bridgeResult?.errorMessage
             ?: fromBridge?.errorMessage
-            ?: "PC에서 Antigravity(agy)가 실행 중인지 확인해 주세요"
-        return preserveStaleOrError(ProviderId.ANTIGRAVITY, previous, err, true)
+            ?: "PC 오프라인 · 마지막 캐시 표시 (리셋 시 자동 복구)"
+        return preserveStaleOrError(ProviderId.ANTIGRAVITY, projectedPrev, err, true)
     }
 
     private fun preserveStaleOrError(
@@ -191,8 +201,9 @@ class QuotaRepository(
         configured: Boolean,
         explicitStatus: ProviderStatus = ProviderStatus.ERROR
     ): ProviderQuota {
-        if (previous.windows.isNotEmpty() && previous.sourceUsed != "demo") {
-            return previous.copy(
+        val projected = previous.withAutoResetApplied()
+        if (projected.windows.isNotEmpty() && projected.sourceUsed != "demo") {
+            return projected.copy(
                 status = ProviderStatus.STALE,
                 errorMessage = errorMessage
             )
@@ -202,5 +213,19 @@ class QuotaRepository(
             status = if (configured) explicitStatus else ProviderStatus.NOT_CONFIGURED,
             errorMessage = errorMessage
         )
+    }
+
+    fun saveManualAntigravityQuota(quota: ProviderQuota) {
+        val prev = store.loadSnapshot()
+        val updatedProviders = prev.providers.toMutableMap()
+        updatedProviders[ProviderId.ANTIGRAVITY] = quota
+        val next = prev.copy(
+            providers = updatedProviders,
+            lastSyncedEpochMs = System.currentTimeMillis(),
+            isDemoData = false
+        )
+        store.saveSnapshot(next)
+        notificationManager.evaluateAndNotify(next, store.loadSettings())
+        WidgetUpdater.updateAllWidgets(context)
     }
 }

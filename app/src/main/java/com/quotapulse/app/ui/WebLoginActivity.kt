@@ -4,15 +4,15 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Message
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -57,7 +56,9 @@ class WebLoginActivity : ComponentActivity() {
     private var targetProvider: ProviderId = ProviderId.CODEX
     private var loadProgress by mutableIntStateOf(0)
     private var sessionDetected by mutableStateOf(false)
+    private var capturedAccessToken by mutableStateOf<String?>(null)
     private var statusHint by mutableStateOf("로그인 후 상단의 '연동 완료'를 눌러주세요")
+    private var webViewRef: WebView? = null
 
     @OptIn(ExperimentalMaterial3Api::class)
     @SuppressLint("SetJavaScriptEnabled")
@@ -68,7 +69,7 @@ class WebLoginActivity : ComponentActivity() {
         targetProvider = ProviderId.entries.firstOrNull { it.name == providerName } ?: ProviderId.CODEX
 
         val startUrl = when (targetProvider) {
-            ProviderId.CODEX -> "https://chatgpt.com/"
+            ProviderId.CODEX -> "https://chatgpt.com/auth/login"
             ProviderId.CLAUDE -> "https://claude.ai/settings/usage"
             ProviderId.ANTIGRAVITY -> "https://antigravity.google/"
         }
@@ -141,20 +142,68 @@ class WebLoginActivity : ComponentActivity() {
                         factory = { ctx ->
                             CookieManager.getInstance().setAcceptCookie(true)
                             WebView(ctx).apply {
+                                webViewRef = this
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                isFocusable = true
+                                isFocusableInTouchMode = true
+
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
+                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                settings.setSupportMultipleWindows(true)
+                                settings.loadWithOverviewMode = true
+                                settings.useWideViewPort = true
+                                // Remove "; wv" token so OAuth & login pages behave like standard Chrome
                                 settings.userAgentString = MOBILE_CHROME_UA
 
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         loadProgress = newProgress
                                     }
+
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: Message?
+                                    ): Boolean {
+                                        // Route window.open / target="_blank" login popups into this WebView
+                                        val mainWebView = view ?: return false
+                                        val tempWebView = WebView(ctx).apply {
+                                            webViewClient = object : WebViewClient() {
+                                                override fun shouldOverrideUrlLoading(
+                                                    v: WebView?,
+                                                    request: WebResourceRequest?
+                                                ): Boolean {
+                                                    val targetUrl = request?.url?.toString()
+                                                    if (!targetUrl.isNullOrBlank()) {
+                                                        mainWebView.loadUrl(targetUrl)
+                                                    }
+                                                    v?.destroy()
+                                                    return true
+                                                }
+                                            }
+                                        }
+                                        val transport = resultMsg?.obj as? WebView.WebViewTransport
+                                        transport?.webView = tempWebView
+                                        resultMsg?.sendToTarget()
+                                        return true
+                                    }
                                 }
+
                                 webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): Boolean {
+                                        val scheme = request?.url?.scheme?.lowercase()
+                                        // Keep all http/https navigation inside the WebView
+                                        return scheme != "http" && scheme != "https"
+                                    }
+
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         super.onPageFinished(view, url)
-                                        checkSessionCookie()
+                                        checkSession(view, url)
                                     }
                                 }
                                 loadUrl(startUrl)
@@ -166,7 +215,7 @@ class WebLoginActivity : ComponentActivity() {
         }
     }
 
-    private fun checkSessionCookie() {
+    private fun checkSession(view: WebView?, currentUrl: String?) {
         val cm = CookieManager.getInstance()
         when (targetProvider) {
             ProviderId.CODEX -> {
@@ -174,6 +223,28 @@ class WebLoginActivity : ComponentActivity() {
                 if (cookies.contains("next-auth.session-token")) {
                     sessionDetected = true
                     statusHint = "ChatGPT 로그인 세션 감지됨 ✓ '연동 완료'를 누르세요"
+                }
+                if (currentUrl != null && currentUrl.startsWith("https://chatgpt.com") && capturedAccessToken == null) {
+                    // Directly fetch /api/auth/session inside WebView to capture accessToken seamlessly
+                    view?.evaluateJavascript(
+                        """
+                        (function() {
+                            fetch('/api/auth/session', { credentials: 'include' })
+                              .then(function(r){ return r.json(); })
+                              .then(function(d){
+                                  if (d && d.accessToken) { window.__qp_token = d.accessToken; }
+                              }).catch(function(){});
+                            return window.__qp_token || '';
+                        })();
+                        """.trimIndent()
+                    ) { raw ->
+                        val cleaned = raw?.trim('"').orEmpty()
+                        if (cleaned.length > 20 && cleaned != "null") {
+                            capturedAccessToken = cleaned
+                            sessionDetected = true
+                            statusHint = "ChatGPT 토큰 감지됨 ✓ '연동 완료'를 누르세요"
+                        }
+                    }
                 }
             }
             ProviderId.CLAUDE -> {
@@ -197,8 +268,30 @@ class WebLoginActivity : ComponentActivity() {
                 val cookies = cm.getCookie("https://chatgpt.com").orEmpty()
                 if (cookies.isNotBlank()) {
                     app.store.secure.putSecret(SecurePrefs.KEY_CODEX_COOKIE, cookies)
-                    setResult(RESULT_OK)
                 }
+                val token = capturedAccessToken
+                if (!token.isNullOrBlank()) {
+                    app.store.secure.putSecret(SecurePrefs.KEY_CODEX_ACCESS_TOKEN, token)
+                    setResult(RESULT_OK)
+                    finish()
+                    return
+                }
+                // One last check for __qp_token before closing
+                val wv = webViewRef
+                if (wv != null) {
+                    wv.evaluateJavascript("(function(){ return window.__qp_token || ''; })();") { raw ->
+                        val cleaned = raw?.trim('"').orEmpty()
+                        if (cleaned.length > 20 && cleaned != "null") {
+                            app.store.secure.putSecret(SecurePrefs.KEY_CODEX_ACCESS_TOKEN, cleaned)
+                        }
+                        if (cookies.isNotBlank() || cleaned.length > 20) {
+                            setResult(RESULT_OK)
+                        }
+                        finish()
+                    }
+                    return
+                }
+                if (cookies.isNotBlank()) setResult(RESULT_OK)
             }
             ProviderId.CLAUDE -> {
                 val cookies = cm.getCookie("https://claude.ai").orEmpty()

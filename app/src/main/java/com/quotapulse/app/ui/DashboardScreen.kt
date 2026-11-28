@@ -76,11 +76,13 @@ fun DashboardScreen(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onLoadDemo: () -> Unit,
-    onNavigateConnections: () -> Unit
+    onNavigateConnections: () -> Unit,
+    onQuickInputAntigravity: () -> Unit
 ) {
     val allUnconfigured = snapshot.providers.values.all {
         it.status == ProviderStatus.NOT_CONFIGURED && it.windows.isEmpty()
     }
+    val nowMs = System.currentTimeMillis()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -164,7 +166,7 @@ fun DashboardScreen(
                             fontSize = 15.sp
                         )
                         Text(
-                            text = "연동 탭에서 ChatGPT/Claude 웹 로그인 또는 PC 브릿지(CodexBar)를 연결하세요. 먼저 샘플 데이터로 위젯 모양을 미리 볼 수도 있습니다.",
+                            text = "연동 탭에서 ChatGPT 브라우저 로그인 / Claude 웹 로그인을 하거나, 샘플 데이터로 위젯 모양을 먼저 미리볼 수 있습니다.",
                             color = TextSecondary,
                             fontSize = 13.sp,
                             lineHeight = 19.sp
@@ -198,7 +200,7 @@ fun DashboardScreen(
         // Card 1: Codex
         item {
             StandardProviderCard(
-                quota = snapshot[ProviderId.CODEX],
+                quota = snapshot[ProviderId.CODEX].withAutoResetApplied(nowMs),
                 brandColor = CodexColor,
                 mode = settings.displayMetricMode
             )
@@ -207,18 +209,19 @@ fun DashboardScreen(
         // Card 2: Claude Code
         item {
             StandardProviderCard(
-                quota = snapshot[ProviderId.CLAUDE],
+                quota = snapshot[ProviderId.CLAUDE].withAutoResetApplied(nowMs),
                 brandColor = ClaudeColor,
                 mode = settings.displayMetricMode
             )
         }
 
-        // Card 3: Antigravity (agy) with Gemini & Claude/GPT group breakdown
+        // Card 3: Antigravity (agy) with Gemini & Claude/GPT group breakdown + quick update
         item {
             AntigravityProviderCard(
-                quota = snapshot[ProviderId.ANTIGRAVITY],
+                quota = snapshot[ProviderId.ANTIGRAVITY].withAutoResetApplied(nowMs),
                 splitGroups = settings.splitAntigravityGroups,
-                mode = settings.displayMetricMode
+                mode = settings.displayMetricMode,
+                onQuickInput = onQuickInputAntigravity
             )
         }
 
@@ -288,7 +291,8 @@ private fun StandardProviderCard(
 private fun AntigravityProviderCard(
     quota: ProviderQuota,
     splitGroups: Boolean,
-    mode: DisplayMetricMode
+    mode: DisplayMetricMode,
+    onQuickInput: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -392,6 +396,14 @@ private fun AntigravityProviderCard(
                 if (w7d != null) {
                     QuotaWindowBar("주간 한도 (가장 낮은 그룹 기준)", w7d, IndigoColor, mode)
                 }
+            }
+
+            OutlinedButton(
+                onClick = onQuickInput,
+                modifier = Modifier.fillMaxWidth(),
+                border = BorderStroke(1.dp, IndigoColor.copy(alpha = 0.6f))
+            ) {
+                Text("AGY 빠른 업데이트 / /usage 붙여넣기", color = IndigoColor, fontSize = 12.sp)
             }
 
             if (quota.status == ProviderStatus.STALE && !quota.errorMessage.isNullOrBlank()) {

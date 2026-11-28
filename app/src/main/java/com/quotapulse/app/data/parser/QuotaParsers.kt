@@ -499,6 +499,99 @@ object QuotaParsers {
         return elem.booleanOrNull
     }
 
+    /**
+     * Parses pasted text from Antigravity Settings > Models or `agy /usage`, e.g.:
+     * "Gemini group: Weekly 99.73% (resets in 104h 26m), Five Hour 100% (resets in 3h 10m)"
+     * "Claude/GPT group: Weekly 64% (resets in 2d 5h), Five Hour 12% (resets in 45m)"
+     */
+    fun parseAntigravityTextPaste(
+        rawText: String,
+        inputIsRemaining: Boolean = true,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): ProviderQuota? {
+        if (rawText.isBlank()) return null
+        val windows = mutableListOf<QuotaWindow>()
+        var currentGroup = "Gemini"
+
+        val lines = rawText.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val pctRegex = Regex("""(\d+(?:\.\d+)?)\s*%""")
+        val resetRegex = Regex("""(?:resets?\s+in|리셋|남음)\s*[:：]?\s*((?:\d+\s*[d일]\s*)?(?:\d+\s*[h시간]\s*)?(?:\d+\s*[m분])?)""", RegexOption.IGNORE_CASE)
+
+        fun addOrReplace(group: String, kind: WindowKind, pct: Double, resetMs: Long?) {
+            val clamped = pct.coerceIn(0.0, 100.0)
+            val used = if (inputIsRemaining) (100.0 - clamped) else clamped
+            val id = "${group.lowercase().replace("/", "_")}_${if (kind == WindowKind.FIVE_HOUR) "5h" else "weekly"}"
+            val label = "$group ${if (kind == WindowKind.FIVE_HOUR) "5h" else "주간"}"
+            windows.removeAll { it.id == id }
+            windows.add(
+                QuotaWindow(
+                    id = id,
+                    label = label,
+                    group = group,
+                    kind = kind,
+                    usedPercent = used,
+                    resetsAtEpochMs = resetMs
+                )
+            )
+        }
+
+        for (line in lines) {
+            val lower = line.lowercase()
+            if (lower.contains("claude") || lower.contains("gpt")) {
+                currentGroup = "Claude/GPT"
+            } else if (lower.contains("gemini")) {
+                currentGroup = "Gemini"
+            }
+
+            // Split inline comma-separated clauses like "Weekly 99.7% (resets in 104h 26m), Five Hour 100%"
+            val clauses = line.split(",", "|", "·")
+            for (clause in clauses) {
+                val cLower = clause.lowercase()
+                val pctMatch = pctRegex.find(clause) ?: continue
+                val pct = pctMatch.groupValues[1].toDoubleOrNull() ?: continue
+                val resetDur = resetRegex.find(clause)?.groupValues?.getOrNull(1)
+                val resetMs = parseDurationToMs(resetDur)?.let { nowEpochMs + it }
+
+                val kind = when {
+                    cLower.contains("week") || cLower.contains("7d") || cLower.contains("주간") || cLower.contains("7일") -> WindowKind.WEEKLY
+                    cLower.contains("5h") || cLower.contains("five") || cLower.contains("session") || cLower.contains("5시간") -> WindowKind.FIVE_HOUR
+                    else -> continue
+                }
+                addOrReplace(currentGroup, kind, pct, resetMs)
+            }
+        }
+
+        if (windows.isEmpty()) return null
+        return ProviderQuota(
+            provider = ProviderId.ANTIGRAVITY,
+            status = ProviderStatus.OK,
+            planLabel = "수동/붙여넣기",
+            sourceUsed = "manual",
+            windows = windows,
+            updatedAtEpochMs = nowEpochMs,
+            limitReached = windows.any { it.clampedUsedPercent >= 100.0 }
+        )
+    }
+
+    fun parseDurationToMs(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        var totalMs = 0L
+        var matched = false
+        Regex("""(\d+)\s*(d|일)""", RegexOption.IGNORE_CASE).find(raw)?.let {
+            totalMs += it.groupValues[1].toLong() * 86_400_000L
+            matched = true
+        }
+        Regex("""(\d+)\s*(h|시간)""", RegexOption.IGNORE_CASE).find(raw)?.let {
+            totalMs += it.groupValues[1].toLong() * 3_600_000L
+            matched = true
+        }
+        Regex("""(\d+)\s*(m|분)""", RegexOption.IGNORE_CASE).find(raw)?.let {
+            totalMs += it.groupValues[1].toLong() * 60_000L
+            matched = true
+        }
+        return if (matched && totalMs > 0L) totalMs else null
+    }
+
     private fun JsonObject.timestampMs(key: String): Long? {
         val elem = this[key] as? JsonPrimitive ?: return null
         if (elem is JsonNull) return null
