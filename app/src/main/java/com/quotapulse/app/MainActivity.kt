@@ -167,7 +167,8 @@ class MainActivity : ComponentActivity() {
                                 onClearCodex = { vm.clearCodexCredentials() },
                                 onSaveClaudeTokens = { sk, oa -> vm.saveClaudeCredentials(sk, oa) },
                                 onClearClaude = { vm.clearClaudeCredentials() },
-                                onOpenAntigravityQuickInput = { showAgyDialog = true }
+                                onOpenAntigravityQuickInput = { showAgyDialog = true },
+                                onClearAntigravity = { vm.clearAntigravityWeb() }
                             )
                             2 -> PreferencesScreen(
                                 settings = settings,

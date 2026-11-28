@@ -573,21 +573,191 @@ object QuotaParsers {
         )
     }
 
+    /**
+     * Parses rendered innerText from https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models
+     * Example text:
+     *   Plan
+     *   Your plan: Google AI Pro
+     *   Gemini Models
+     *   Weekly Limit Remaining
+     *   You have used some of your weekly limit, it will fully refresh in 5 days, 8 hours.
+     *   73%
+     *   Five Hour Limit Remaining
+     *   You have used some of your 5-hour limit, it will fully refresh in 2 hours, 47 minutes.
+     *   79%
+     *   Claude and GPT models
+     *   Weekly Limit Remaining
+     *   100%
+     *   Five Hour Limit Remaining
+     *   100%
+     */
+    fun parseAntigravityWebPageText(
+        pageText: String,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): ProviderQuota? {
+        if (pageText.isBlank()) return null
+
+        val lines = pageText.lines().map { it.trim() }.filter { it.isNotBlank() }
+        var planLabel: String? = null
+        var currentGroup: String? = null
+        var pendingKind: WindowKind? = null
+        var pendingResetMs: Long? = null
+        var pendingResetText: String? = null
+
+        val windows = mutableListOf<QuotaWindow>()
+        val pctRegex = Regex("""(\d+(?:\.\d+)?)\s*%""")
+        val planRegex = Regex("""(?:Your plan|내 플랜|현재 플랜)\s*[:：]\s*(.+)""", RegexOption.IGNORE_CASE)
+        val refreshRegex = Regex(
+            """(?:refresh\s+in|resets?\s+in|초기화|리셋)\s*[:：]?\s*([^\.\n]+)""",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun commitWindow(group: String, kind: WindowKind, remainingPct: Double, resetMs: Long?, resetText: String?) {
+            val clampedRem = remainingPct.coerceIn(0.0, 100.0)
+            val used = (100.0 - clampedRem).coerceIn(0.0, 100.0)
+            val id = "${group.lowercase().replace("/", "_")}_${if (kind == WindowKind.FIVE_HOUR) "5h" else "weekly"}"
+            val label = "$group ${if (kind == WindowKind.FIVE_HOUR) "5h" else "주간"}"
+            windows.removeAll { it.id == id }
+            windows.add(
+                QuotaWindow(
+                    id = id,
+                    label = label,
+                    group = group,
+                    kind = kind,
+                    usedPercent = used,
+                    resetsAtEpochMs = resetMs,
+                    resetText = resetText
+                )
+            )
+        }
+
+        for (line in lines) {
+            val lower = line.lowercase()
+
+            // Plan line
+            val planMatch = planRegex.find(line)
+            if (planMatch != null) {
+                planLabel = planMatch.groupValues[1].trim().take(40)
+                continue
+            }
+
+            // Group headers
+            if (lower.startsWith("gemini model") || lower == "gemini" || lower.startsWith("gemini group")) {
+                currentGroup = "Gemini"
+                pendingKind = null
+                pendingResetMs = null
+                pendingResetText = null
+                continue
+            }
+            if ((lower.contains("claude") && lower.contains("gpt")) ||
+                lower.startsWith("claude and gpt") ||
+                lower.startsWith("claude/gpt") ||
+                lower.startsWith("claude + gpt")
+            ) {
+                currentGroup = "Claude/GPT"
+                pendingKind = null
+                pendingResetMs = null
+                pendingResetText = null
+                continue
+            }
+
+            if (currentGroup == null) continue
+
+            // Window heading lines
+            val isWeeklyHeading = lower.contains("weekly limit") || lower.contains("주간 한도")
+            val isFiveHourHeading = lower.contains("five hour limit") || lower.contains("5-hour limit") || lower.contains("5시간 한도")
+
+            if (isWeeklyHeading || isFiveHourHeading) {
+                pendingKind = if (isWeeklyHeading) WindowKind.WEEKLY else WindowKind.FIVE_HOUR
+                pendingResetMs = null
+                pendingResetText = null
+                // Check if percentage is on the very same line
+                pctRegex.find(line)?.let { m ->
+                    val pct = m.groupValues[1].toDoubleOrNull()
+                    if (pct != null) {
+                        val resetIn = refreshRegex.find(line)?.groupValues?.getOrNull(1)
+                        val rMs = parseDurationToMs(resetIn)?.let { nowEpochMs + it }
+                        commitWindow(currentGroup, pendingKind!!, pct, rMs, resetIn?.trim())
+                        pendingKind = null
+                    }
+                }
+                continue
+            }
+
+            if (pendingKind != null) {
+                // Capture refresh duration prose (may wrap across lines, e.g. "will fully refresh in 5 days, 8 hours.")
+                refreshRegex.find(line)?.let { m ->
+                    val durText = m.groupValues[1].trim()
+                    val durMs = parseDurationToMs(durText)
+                    if (durMs != null) {
+                        pendingResetMs = nowEpochMs + durMs
+                        pendingResetText = durText
+                    }
+                }
+                // Also handle lines containing duration even if "refresh in" was on the previous line
+                if (pendingResetMs == null) {
+                    val durMs = parseDurationToMs(line)
+                    if (durMs != null && (lower.contains("day") || lower.contains("hour") || lower.contains("min") || lower.contains("시간") || lower.contains("분") || lower.contains("일"))) {
+                        pendingResetMs = nowEpochMs + durMs
+                        pendingResetText = line.trim().trimEnd('.')
+                    }
+                }
+
+                // Capture percentage value
+                pctRegex.find(line)?.let { m ->
+                    val pct = m.groupValues[1].toDoubleOrNull()
+                    if (pct != null) {
+                        commitWindow(currentGroup, pendingKind!!, pct, pendingResetMs, pendingResetText)
+                        pendingKind = null
+                        pendingResetMs = null
+                        pendingResetText = null
+                    }
+                }
+            }
+        }
+
+        if (windows.isEmpty()) return null
+        return ProviderQuota(
+            provider = ProviderId.ANTIGRAVITY,
+            status = ProviderStatus.OK,
+            planLabel = planLabel ?: "Antigravity Web",
+            sourceUsed = "agy-web",
+            windows = windows,
+            updatedAtEpochMs = nowEpochMs,
+            limitReached = windows.any { it.clampedUsedPercent >= 100.0 }
+        )
+    }
+
     fun parseDurationToMs(raw: String?): Long? {
         if (raw.isNullOrBlank()) return null
         var totalMs = 0L
         var matched = false
-        Regex("""(\d+)\s*(d|일)""", RegexOption.IGNORE_CASE).find(raw)?.let {
+        Regex("""(\d+)\s*(?:days?|d|일)\b""", RegexOption.IGNORE_CASE).find(raw)?.let {
             totalMs += it.groupValues[1].toLong() * 86_400_000L
             matched = true
         }
-        Regex("""(\d+)\s*(h|시간)""", RegexOption.IGNORE_CASE).find(raw)?.let {
+        Regex("""(\d+)\s*(?:hours?|hrs?|h|시간)\b""", RegexOption.IGNORE_CASE).find(raw)?.let {
             totalMs += it.groupValues[1].toLong() * 3_600_000L
             matched = true
         }
-        Regex("""(\d+)\s*(m|분)""", RegexOption.IGNORE_CASE).find(raw)?.let {
+        Regex("""(\d+)\s*(?:minutes?|mins?|m|분)\b""", RegexOption.IGNORE_CASE).find(raw)?.let {
             totalMs += it.groupValues[1].toLong() * 60_000L
             matched = true
+        }
+        // Korean units don't use ASCII word boundaries consistently, fallback check without \b
+        if (!matched) {
+            Regex("""(\d+)\s*일""").find(raw)?.let {
+                totalMs += it.groupValues[1].toLong() * 86_400_000L
+                matched = true
+            }
+            Regex("""(\d+)\s*시간""").find(raw)?.let {
+                totalMs += it.groupValues[1].toLong() * 3_600_000L
+                matched = true
+            }
+            Regex("""(\d+)\s*분""").find(raw)?.let {
+                totalMs += it.groupValues[1].toLong() * 60_000L
+                matched = true
+            }
         }
         return if (matched && totalMs > 0L) totalMs else null
     }

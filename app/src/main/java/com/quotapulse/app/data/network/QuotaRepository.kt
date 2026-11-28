@@ -30,6 +30,7 @@ class QuotaRepository(
     private val bridgeFetcher = BridgeFetcher(okHttpClient)
     private val codexDirectFetcher = CodexDirectFetcher(okHttpClient, store.secure)
     private val claudeDirectFetcher = ClaudeDirectFetcher(okHttpClient, store.secure)
+    private val agyWebScraper = AntigravityWebScraper(context.applicationContext)
     val notificationManager = QuotaNotificationManager(context, store)
 
     suspend fun testBridgeConnection(baseUrl: String, token: String): BridgeFetchResult =
@@ -50,7 +51,7 @@ class QuotaRepository(
 
         val nextProviders = mutableMapOf<ProviderId, ProviderQuota>()
 
-        // Resolve Codex & Claude in parallel when direct fallback is allowed
+        // Resolve Codex, Claude, and Antigravity concurrently
         val codexDeferred = async {
             resolveProvider(
                 provider = ProviderId.CODEX,
@@ -75,16 +76,18 @@ class QuotaRepository(
             )
         }
 
-        val agyQuota = resolveAntigravity(
-            mode = settings.sourceMode,
-            bridgeConfigured = bridgeConfigured,
-            bridgeResult = bridgeResult,
-            previous = previous[ProviderId.ANTIGRAVITY]
-        )
+        val agyDeferred = async {
+            resolveAntigravity(
+                mode = settings.sourceMode,
+                bridgeConfigured = bridgeConfigured,
+                bridgeResult = bridgeResult,
+                previous = previous[ProviderId.ANTIGRAVITY]
+            )
+        }
 
         nextProviders[ProviderId.CODEX] = codexDeferred.await()
         nextProviders[ProviderId.CLAUDE] = claudeDeferred.await()
-        nextProviders[ProviderId.ANTIGRAVITY] = agyQuota
+        nextProviders[ProviderId.ANTIGRAVITY] = agyDeferred.await()
 
         val anyLiveConfigured = nextProviders.values.any { it.status != ProviderStatus.NOT_CONFIGURED }
         val finalSnapshot = if (!anyLiveConfigured && previous.isDemoData) {
@@ -151,7 +154,7 @@ class QuotaRepository(
         )
     }
 
-    private fun resolveAntigravity(
+    private suspend fun resolveAntigravity(
         mode: DataSourceMode,
         bridgeConfigured: Boolean,
         bridgeResult: BridgeFetchResult?,
@@ -160,38 +163,55 @@ class QuotaRepository(
         val now = System.currentTimeMillis()
         val projectedPrev = previous.withAutoResetApplied(now)
 
-        if (mode == DataSourceMode.DIRECT_ONLY) {
-            if (projectedPrev.sourceUsed == "manual" && projectedPrev.windows.isNotEmpty()) {
-                return projectedPrev.copy(status = ProviderStatus.OK)
+        // 1) Bridge result first in AUTO / BRIDGE_ONLY
+        if (mode != DataSourceMode.DIRECT_ONLY) {
+            val fromBridge = bridgeResult?.takeIf { it.isSuccess }?.providers?.get(ProviderId.ANTIGRAVITY)
+            if (fromBridge != null && fromBridge.status == ProviderStatus.OK) {
+                return fromBridge
             }
-            return ProviderQuota(
-                provider = ProviderId.ANTIGRAVITY,
-                status = ProviderStatus.NOT_CONFIGURED,
-                errorMessage = "Antigravity(agy)는 PC 브릿지 또는 'AGY 빠른 입력'으로 추적할 수 있습니다"
+            if (mode == DataSourceMode.BRIDGE_ONLY) {
+                if (!bridgeConfigured) {
+                    return ProviderQuota(
+                        provider = ProviderId.ANTIGRAVITY,
+                        status = ProviderStatus.NOT_CONFIGURED,
+                        errorMessage = "PC 브릿지 URL을 설정해 주세요"
+                    )
+                }
+                return preserveStaleOrError(
+                    ProviderId.ANTIGRAVITY,
+                    projectedPrev,
+                    bridgeResult?.errorMessage ?: "PC 브릿지에서 Antigravity 데이터를 찾지 못했습니다",
+                    true
+                )
+            }
+        }
+
+        // 2) Phone-only direct fetch via official antigravity.google.com/remote web session!
+        val agyWebEnabled = store.secure.hasSecret(SecurePrefs.KEY_AGY_WEB_CONNECTED) || agyWebScraper.hasSessionCookies()
+        if (agyWebEnabled) {
+            val scraped = agyWebScraper.fetch()
+            if (scraped.status == ProviderStatus.OK) {
+                return scraped
+            }
+            return preserveStaleOrError(
+                ProviderId.ANTIGRAVITY,
+                projectedPrev,
+                scraped.errorMessage,
+                true,
+                scraped.status
             )
         }
 
-        val fromBridge = bridgeResult?.takeIf { it.isSuccess }?.providers?.get(ProviderId.ANTIGRAVITY)
-        if (fromBridge != null && fromBridge.status == ProviderStatus.OK) {
-            return fromBridge
-        }
-
+        // 3) Keep manual entry if user recorded it
         if (projectedPrev.sourceUsed == "manual" && projectedPrev.windows.isNotEmpty()) {
             return projectedPrev.copy(status = ProviderStatus.OK)
         }
 
-        if (!bridgeConfigured) {
-            return ProviderQuota(
-                provider = ProviderId.ANTIGRAVITY,
-                status = ProviderStatus.NOT_CONFIGURED,
-                errorMessage = "PC 브릿지 연결 또는 'AGY 빠른 입력 / 붙여넣기'로 한도와 리셋 타이머를 추적하세요"
-            )
-        }
-
-        val err = bridgeResult?.errorMessage
-            ?: fromBridge?.errorMessage
-            ?: "PC 오프라인 · 마지막 캐시 표시 (리셋 시 자동 복구)"
-        return preserveStaleOrError(ProviderId.ANTIGRAVITY, projectedPrev, err, true)
+        return ProviderQuota(
+            provider = ProviderId.ANTIGRAVITY,
+            status = ProviderStatus.NOT_CONFIGURED,
+            errorMessage = "연동 탭에서 'Antigravity 웹 로그인'으로 PC 없이 바로 연동하세요"
+        )
     }
 
     private fun preserveStaleOrError(

@@ -1,0 +1,219 @@
+package com.quotapulse.app.data.network
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.quotapulse.app.data.model.ProviderId
+import com.quotapulse.app.data.model.ProviderQuota
+import com.quotapulse.app.data.model.ProviderStatus
+import com.quotapulse.app.data.parser.QuotaParsers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+
+/**
+ * Fetches Antigravity (agy) quota directly on-device without a PC by loading the official
+ * https://antigravity.google.com/remote Models settings page inside an offscreen WebView
+ * reusing the user's logged-in CookieManager session.
+ */
+class AntigravityWebScraper(private val context: Context) {
+
+    fun hasSessionCookies(): Boolean {
+        return try {
+            val cookies = CookieManager.getInstance().getCookie(BASE_URL).orEmpty()
+            cookies.contains("SID=") || cookies.contains("__Secure-1PSID=") || cookies.contains("SAPISID=")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun fetch(): ProviderQuota {
+        val result = withTimeoutOrNull(22_000L) {
+            scrapeOnMainThread()
+        }
+        return result ?: ProviderQuota(
+            provider = ProviderId.ANTIGRAVITY,
+            status = ProviderStatus.ERROR,
+            sourceUsed = "agy-web",
+            errorMessage = "Antigravity 웹 페이지 로딩 시간 초과 — 다시 시도하거나 웹 로그인을 확인해 주세요"
+        )
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private suspend fun scrapeOnMainThread(): ProviderQuota = suspendCancellableCoroutine { cont ->
+        val mainHandler = Handler(Looper.getMainLooper())
+        mainHandler.post {
+            var finished = false
+            var webView: WebView? = null
+            var pollRunnable: Runnable? = null
+
+            fun finishWith(quota: ProviderQuota) {
+                if (finished) return
+                finished = true
+                pollRunnable?.let { mainHandler.removeCallbacks(it) }
+                try {
+                    webView?.stopLoading()
+                    webView?.destroy()
+                } catch (_: Exception) {
+                }
+                webView = null
+                if (cont.isActive) {
+                    cont.resume(quota)
+                }
+            }
+
+            cont.invokeOnCancellation {
+                mainHandler.post {
+                    pollRunnable?.let { mainHandler.removeCallbacks(it) }
+                    try {
+                        webView?.stopLoading()
+                        webView?.destroy()
+                    } catch (_: Exception) {
+                    }
+                    webView = null
+                }
+            }
+
+            try {
+                val cm = CookieManager.getInstance()
+                cm.setAcceptCookie(true)
+
+                val wv = WebView(context.applicationContext).apply {
+                    cm.setAcceptThirdPartyCookies(this, true)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.userAgentString = MOBILE_CHROME_UA
+                    // Give virtual layout dimensions so responsive UI renders Models panel
+                    layout(0, 0, 1080, 1920)
+                }
+                webView = wv
+
+                var clickedModelsTab = false
+                var attempts = 0
+
+                val poller = object : Runnable {
+                    override fun run() {
+                        if (finished) return
+                        attempts++
+                        val currentUrl = wv.url.orEmpty()
+                        if (currentUrl.contains("accounts.google.com/v3/signin") ||
+                            currentUrl.contains("accounts.google.com/ServiceLogin")
+                        ) {
+                            finishWith(
+                                ProviderQuota(
+                                    provider = ProviderId.ANTIGRAVITY,
+                                    status = ProviderStatus.UNAUTHENTICATED,
+                                    sourceUsed = "agy-web",
+                                    errorMessage = "Antigravity 웹 로그인이 만료되었습니다. 다시 로그인해 주세요."
+                                )
+                            )
+                            return
+                        }
+
+                        wv.evaluateJavascript(
+                            "(function(){ return (document.body && document.body.innerText) ? document.body.innerText : ''; })();"
+                        ) { raw ->
+                            if (finished) return@evaluateJavascript
+                            val text = decodeJsString(raw)
+                            val parsed = QuotaParsers.parseAntigravityWebPageText(text)
+                            if (parsed != null && parsed.windows.isNotEmpty()) {
+                                finishWith(parsed)
+                                return@evaluateJavascript
+                            }
+
+                            // If page opened on General settings, try clicking the "Models" menu item automatically
+                            if (!clickedModelsTab && text.contains("Models", ignoreCase = true)) {
+                                clickedModelsTab = true
+                                wv.evaluateJavascript(CLICK_MODELS_JS, null)
+                            }
+
+                            if (attempts >= 16) {
+                                finishWith(
+                                    ProviderQuota(
+                                        provider = ProviderId.ANTIGRAVITY,
+                                        status = ProviderStatus.ERROR,
+                                        sourceUsed = "agy-web",
+                                        errorMessage = "Models 한도 화면을 찾지 못했습니다. Antigravity 웹 로그인을 다시 열어 Models 화면을 확인해 주세요."
+                                    )
+                                )
+                            } else {
+                                mainHandler.postDelayed(this, 1200L)
+                            }
+                        }
+                    }
+                }
+                pollRunnable = poller
+
+                wv.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val scheme = request?.url?.scheme?.lowercase()
+                        return scheme != "http" && scheme != "https"
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        if (!finished && attempts == 0) {
+                            mainHandler.postDelayed(poller, 1500L)
+                        }
+                    }
+                }
+
+                wv.loadUrl(MODELS_URL)
+            } catch (e: Exception) {
+                finishWith(
+                    ProviderQuota(
+                        provider = ProviderId.ANTIGRAVITY,
+                        status = ProviderStatus.ERROR,
+                        sourceUsed = "agy-web",
+                        errorMessage = "Antigravity 웹 조회 오류: ${e.message}"
+                    )
+                )
+            }
+        }
+    }
+
+    private fun decodeJsString(raw: String?): String {
+        if (raw.isNullOrBlank() || raw == "null") return ""
+        val trimmed = raw.trim()
+        if (trimmed.length >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            val inner = trimmed.substring(1, trimmed.length - 1)
+            return inner
+                .replace("\\n", "\n")
+                .replace("\\r", "")
+                .replace("\\t", "\t")
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+                .replace("\\u003C", "<")
+                .replace("\\u003E", ">")
+        }
+        return trimmed
+    }
+
+    companion object {
+        const val BASE_URL = "https://antigravity.google.com/remote"
+        const val MODELS_URL = "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models"
+
+        private const val MOBILE_CHROME_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        private val CLICK_MODELS_JS = """
+            (function() {
+                var nodes = document.querySelectorAll('button, a, [role="tab"], [role="menuitem"], div, span');
+                for (var i = 0; i < nodes.length; i++) {
+                    var el = nodes[i];
+                    var txt = (el.textContent || '').trim();
+                    if (txt === 'Models' && el.children.length <= 2) {
+                        el.click();
+                        return 'clicked';
+                    }
+                }
+                return 'not_found';
+            })();
+        """.trimIndent()
+    }
+}

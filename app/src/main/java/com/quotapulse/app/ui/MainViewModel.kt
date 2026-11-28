@@ -36,7 +36,8 @@ data class CredentialStatus(
     val hasCodexCookie: Boolean = false,
     val hasCodexOAuth: Boolean = false,
     val hasClaudeCookie: Boolean = false,
-    val hasClaudeOAuth: Boolean = false
+    val hasClaudeOAuth: Boolean = false,
+    val hasAgyWeb: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -371,6 +372,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.saveSettings(updated)
     }
 
+    fun clearAntigravityWeb() {
+        store.secure.putSecret(SecurePrefs.KEY_AGY_WEB_CONNECTED, null)
+        reloadCredentialStatus()
+        _statusMessage.value = "Antigravity 웹 연동을 해제했습니다"
+    }
+
     private fun readCredentialStatus(): CredentialStatus = CredentialStatus(
         hasBridgeToken = store.secure.hasSecret(SecurePrefs.KEY_BRIDGE_TOKEN),
         hasCodexCookie = store.secure.hasSecret(SecurePrefs.KEY_CODEX_COOKIE),
@@ -378,6 +385,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             store.secure.hasSecret(SecurePrefs.KEY_CODEX_REFRESH_TOKEN),
         hasClaudeCookie = store.secure.hasSecret(SecurePrefs.KEY_CLAUDE_COOKIE) ||
             store.secure.hasSecret(SecurePrefs.KEY_CLAUDE_SESSION_KEY),
-        hasClaudeOAuth = store.secure.hasSecret(SecurePrefs.KEY_CLAUDE_OAUTH_TOKEN)
+        hasClaudeOAuth = store.secure.hasSecret(SecurePrefs.KEY_CLAUDE_OAUTH_TOKEN),
+        hasAgyWeb = store.secure.hasSecret(SecurePrefs.KEY_AGY_WEB_CONNECTED)
     )
 }

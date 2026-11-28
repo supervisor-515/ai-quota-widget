@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -43,13 +45,19 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.quotapulse.app.QuotaPulseApp
 import com.quotapulse.app.data.model.ProviderId
+import com.quotapulse.app.data.model.ProviderQuota
+import com.quotapulse.app.data.model.WindowKind
+import com.quotapulse.app.data.network.AntigravityWebScraper
+import com.quotapulse.app.data.parser.QuotaParsers
 import com.quotapulse.app.data.storage.SecurePrefs
 import com.quotapulse.app.ui.theme.CardSurface
 import com.quotapulse.app.ui.theme.ClaudeColor
 import com.quotapulse.app.ui.theme.CodexColor
 import com.quotapulse.app.ui.theme.DarkBg
+import com.quotapulse.app.ui.theme.GeminiColor
 import com.quotapulse.app.ui.theme.QuotaPulseTheme
 import com.quotapulse.app.ui.theme.TextMuted
+import kotlin.math.roundToInt
 
 class WebLoginActivity : ComponentActivity() {
 
@@ -57,8 +65,12 @@ class WebLoginActivity : ComponentActivity() {
     private var loadProgress by mutableIntStateOf(0)
     private var sessionDetected by mutableStateOf(false)
     private var capturedAccessToken by mutableStateOf<String?>(null)
+    private var capturedAgyQuota by mutableStateOf<ProviderQuota?>(null)
     private var statusHint by mutableStateOf("로그인 후 상단의 '연동 완료'를 눌러주세요")
     private var webViewRef: WebView? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var agyPoller: Runnable? = null
 
     @OptIn(ExperimentalMaterial3Api::class)
     @SuppressLint("SetJavaScriptEnabled")
@@ -71,9 +83,16 @@ class WebLoginActivity : ComponentActivity() {
         val startUrl = when (targetProvider) {
             ProviderId.CODEX -> "https://chatgpt.com/auth/login"
             ProviderId.CLAUDE -> "https://claude.ai/settings/usage"
-            ProviderId.ANTIGRAVITY -> "https://antigravity.google/"
+            ProviderId.ANTIGRAVITY -> AntigravityWebScraper.MODELS_URL
         }
-        val accent = if (targetProvider == ProviderId.CLAUDE) ClaudeColor else CodexColor
+        val accent = when (targetProvider) {
+            ProviderId.CLAUDE -> ClaudeColor
+            ProviderId.ANTIGRAVITY -> GeminiColor
+            ProviderId.CODEX -> CodexColor
+        }
+        if (targetProvider == ProviderId.ANTIGRAVITY) {
+            statusHint = "Google 로그인 후 Settings → Models 화면이 보이면 자동 감지됩니다"
+        }
 
         setContent {
             QuotaPulseTheme {
@@ -153,7 +172,7 @@ class WebLoginActivity : ComponentActivity() {
                                 settings.setSupportMultipleWindows(true)
                                 settings.loadWithOverviewMode = true
                                 settings.useWideViewPort = true
-                                // Remove "; wv" token so OAuth & login pages behave like standard Chrome
+                                // Remove "; wv" token so Google/OpenAI/Claude login pages work cleanly
                                 settings.userAgentString = MOBILE_CHROME_UA
 
                                 webChromeClient = object : WebChromeClient() {
@@ -167,7 +186,6 @@ class WebLoginActivity : ComponentActivity() {
                                         isUserGesture: Boolean,
                                         resultMsg: Message?
                                     ): Boolean {
-                                        // Route window.open / target="_blank" login popups into this WebView
                                         val mainWebView = view ?: return false
                                         val tempWebView = WebView(ctx).apply {
                                             webViewClient = object : WebViewClient() {
@@ -197,7 +215,6 @@ class WebLoginActivity : ComponentActivity() {
                                         request: WebResourceRequest?
                                     ): Boolean {
                                         val scheme = request?.url?.scheme?.lowercase()
-                                        // Keep all http/https navigation inside the WebView
                                         return scheme != "http" && scheme != "https"
                                     }
 
@@ -213,6 +230,45 @@ class WebLoginActivity : ComponentActivity() {
                 }
             }
         }
+
+        if (targetProvider == ProviderId.ANTIGRAVITY) {
+            startAgyDomPolling()
+        }
+    }
+
+    override fun onDestroy() {
+        agyPoller?.let { mainHandler.removeCallbacks(it) }
+        agyPoller = null
+        super.onDestroy()
+    }
+
+    private fun startAgyDomPolling() {
+        val runnable = object : Runnable {
+            override fun run() {
+                val wv = webViewRef
+                if (wv != null && !isFinishing) {
+                    val url = wv.url.orEmpty()
+                    if (url.contains("antigravity.google.com")) {
+                        wv.evaluateJavascript(
+                            "(function(){ return (document.body && document.body.innerText) ? document.body.innerText : ''; })();"
+                        ) { raw ->
+                            val text = decodeJsString(raw)
+                            val parsed = QuotaParsers.parseAntigravityWebPageText(text)
+                            if (parsed != null && parsed.windows.isNotEmpty()) {
+                                capturedAgyQuota = parsed
+                                sessionDetected = true
+                                val g5 = parsed.windowFor(WindowKind.FIVE_HOUR, "Gemini")?.remainingPercent?.roundToInt()
+                                val g7 = parsed.windowFor(WindowKind.WEEKLY, "Gemini")?.remainingPercent?.roundToInt()
+                                statusHint = "AGY 한도 감지됨 ✓ (Gemini 5h ${g5 ?: "--"}% / 7d ${g7 ?: "--"}%) — '연동 완료'를 누르세요"
+                            }
+                        }
+                    }
+                    mainHandler.postDelayed(this, 1500L)
+                }
+            }
+        }
+        agyPoller = runnable
+        mainHandler.postDelayed(runnable, 2000L)
     }
 
     private fun checkSession(view: WebView?, currentUrl: String?) {
@@ -225,7 +281,6 @@ class WebLoginActivity : ComponentActivity() {
                     statusHint = "ChatGPT 로그인 세션 감지됨 ✓ '연동 완료'를 누르세요"
                 }
                 if (currentUrl != null && currentUrl.startsWith("https://chatgpt.com") && capturedAccessToken == null) {
-                    // Directly fetch /api/auth/session inside WebView to capture accessToken seamlessly
                     view?.evaluateJavascript(
                         """
                         (function() {
@@ -254,7 +309,16 @@ class WebLoginActivity : ComponentActivity() {
                     statusHint = "Claude 로그인 세션 감지됨 ✓ '연동 완료'를 누르세요"
                 }
             }
-            else -> Unit
+            ProviderId.ANTIGRAVITY -> {
+                val cookies = cm.getCookie(AntigravityWebScraper.BASE_URL).orEmpty()
+                if (currentUrl != null && currentUrl.contains("antigravity.google.com") &&
+                    (cookies.contains("SID=") || cookies.contains("__Secure-1PSID="))
+                ) {
+                    if (capturedAgyQuota == null) {
+                        statusHint = "로그인됨 ✓ Settings → Models 화면을 열면 한도가 자동 감지됩니다"
+                    }
+                }
+            }
         }
     }
 
@@ -276,7 +340,6 @@ class WebLoginActivity : ComponentActivity() {
                     finish()
                     return
                 }
-                // One last check for __qp_token before closing
                 val wv = webViewRef
                 if (wv != null) {
                     wv.evaluateJavascript("(function(){ return window.__qp_token || ''; })();") { raw ->
@@ -303,9 +366,29 @@ class WebLoginActivity : ComponentActivity() {
                     setResult(RESULT_OK)
                 }
             }
-            else -> Unit
+            ProviderId.ANTIGRAVITY -> {
+                app.store.secure.putSecret(SecurePrefs.KEY_AGY_WEB_CONNECTED, "true")
+                capturedAgyQuota?.let { quota ->
+                    app.repository.saveManualAntigravityQuota(quota)
+                }
+                setResult(RESULT_OK)
+            }
         }
         finish()
+    }
+
+    private fun decodeJsString(raw: String?): String {
+        if (raw.isNullOrBlank() || raw == "null") return ""
+        val trimmed = raw.trim()
+        if (trimmed.length >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            return trimmed.substring(1, trimmed.length - 1)
+                .replace("\\n", "\n")
+                .replace("\\r", "")
+                .replace("\\t", "\t")
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+        }
+        return trimmed
     }
 
     private fun extractCookieValue(cookieHeader: String, name: String): String? {

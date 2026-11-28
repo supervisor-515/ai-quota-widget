@@ -77,7 +77,8 @@ fun ConnectionsScreen(
     onClearCodex: () -> Unit,
     onSaveClaudeTokens: (sessionKey: String, oauthToken: String) -> Unit,
     onClearClaude: () -> Unit,
-    onOpenAntigravityQuickInput: () -> Unit
+    onOpenAntigravityQuickInput: () -> Unit,
+    onClearAntigravity: () -> Unit
 ) {
     var bridgeUrl by remember(settings.bridgeBaseUrl) { mutableStateOf(settings.bridgeBaseUrl) }
     var bridgeToken by remember { mutableStateOf("") }
@@ -330,25 +331,38 @@ fun ConnectionsScreen(
             }
         }
 
-        // 3. Antigravity (agy) — Quick Phone Tracking + PC Bridge info
+        // 3. Antigravity (agy) — Phone-only official web login + quick input
         item {
             SectionCard(
-                title = "Antigravity (agy) 연동",
-                badgeText = "자동 리셋 지원",
-                badgeColor = IndigoColor
+                title = "Antigravity (agy) 폰 단독 연동",
+                badgeText = if (credentials.hasAgyWeb) "웹 로그인 연동됨" else "미연동",
+                badgeColor = if (credentials.hasAgyWeb) GeminiColor else TextMuted
             ) {
                 Text(
-                    text = "Antigravity는 공식 모바일 웹 API가 없고 Google 정책상 서드파티 OAuth 토큰 직접 재사용이 금지되어 있습니다.\n\n• PC 없이 바로 쓰기: 아래 'AGY 빠른 입력 / 붙여넣기'로 현재 한도와 리셋 시간을 입력하면 리셋 카운트다운과 자동 100% 복구·푸시 알림이 폰 단독으로 동작합니다.\n• 실시간 자동 동기화: 아래 PC 브릿지(또는 CodexBar serve)를 연결하면 PC 실행 중 자동 갱신되고, PC가 꺼져도 캐시와 자동 리셋이 유지됩니다.",
+                    text = "PC 없이 공식 웹(antigravity.google.com/remote)에 로그인하면 Settings → Models의 Gemini · Claude/GPT 5시간·주간 한도와 리셋 시간을 자동으로 읽어옵니다.",
                     color = TextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 18.sp
                 )
                 Button(
-                    onClick = onOpenAntigravityQuickInput,
+                    onClick = { onLaunchWebLogin(ProviderId.ANTIGRAVITY) },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = IndigoColor)
+                    colors = ButtonDefaults.buttonColors(containerColor = GeminiColor)
                 ) {
-                    Text("AGY 빠른 입력 / /usage 붙여넣기", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Antigravity 웹 로그인 (PC 없이 폰 단독)", color = Color(0xFF04131E), fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(onClick = onOpenAntigravityQuickInput) {
+                        Text("수동 입력 / 붙여넣기 (보조)", color = IndigoColor, fontSize = 12.sp)
+                    }
+                    if (credentials.hasAgyWeb) {
+                        TextButton(onClick = onClearAntigravity) {
+                            Text("연동 해제", color = DangerColor, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
         }

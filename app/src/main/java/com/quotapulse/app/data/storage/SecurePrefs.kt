@@ -106,5 +106,6 @@ class SecurePrefs(context: Context) {
         const val KEY_CLAUDE_COOKIE = "claude_web_cookie"
         const val KEY_CLAUDE_SESSION_KEY = "claude_session_key"
         const val KEY_CLAUDE_OAUTH_TOKEN = "claude_oauth_token"
+        const val KEY_AGY_WEB_CONNECTED = "agy_web_connected"
     }
 }

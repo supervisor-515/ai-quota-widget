@@ -201,4 +201,53 @@ class QuotaParsersTest {
         assertEquals(0.0, afterReset.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT")!!.usedPercent, 0.01)
         assertEquals(20.0, afterReset.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!.usedPercent, 0.01)
     }
+
+    @Test
+    fun parseAntigravityWebPageText_matchesRealRemoteModelsScreen() {
+        val pageText = """
+            Back
+            Plan
+            Your plan: Google AI Pro
+            You can upgrade to a Google AI Ultra plan to receive higher rate limits.
+            Upgrade
+            Gemini Models
+            Weekly Limit Remaining
+            You have used some of your weekly limit, it
+            will fully refresh in 5 days, 8 hours.
+            73%
+            Five Hour Limit Remaining
+            You have used some of your 5-hour limit, it
+            will fully refresh in 2 hours, 47 minutes.
+            79%
+            Claude and GPT models
+            Weekly Limit Remaining
+            100%
+            Five Hour Limit Remaining
+            100%
+        """.trimIndent()
+
+        val now = 1_790_000_000_000L
+        val quota = QuotaParsers.parseAntigravityWebPageText(pageText, nowEpochMs = now)
+        assertNotNull(quota)
+        assertEquals(ProviderStatus.OK, quota!!.status)
+        assertEquals("Google AI Pro", quota.planLabel)
+        assertEquals("agy-web", quota.sourceUsed)
+        assertEquals(4, quota.windows.size)
+
+        val gem7d = quota.windowFor(WindowKind.WEEKLY, "Gemini")!!
+        val gem5h = quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!
+        val cg7d = quota.windowFor(WindowKind.WEEKLY, "Claude/GPT")!!
+        val cg5h = quota.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT")!!
+
+        assertEquals(73.0, gem7d.remainingPercent, 0.01)
+        assertEquals(27.0, gem7d.usedPercent, 0.01)
+        assertEquals(now + (5L * 24 + 8L) * 3_600_000L, gem7d.resetsAtEpochMs)
+
+        assertEquals(79.0, gem5h.remainingPercent, 0.01)
+        assertEquals(21.0, gem5h.usedPercent, 0.01)
+        assertEquals(now + (2L * 60 + 47L) * 60_000L, gem5h.resetsAtEpochMs)
+
+        assertEquals(100.0, cg7d.remainingPercent, 0.01)
+        assertEquals(100.0, cg5h.remainingPercent, 0.01)
+    }
 }
