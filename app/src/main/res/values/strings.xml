@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">QuotaPulse</string>
+    <string name="web_login_title">웹 로그인 연동</string>
+    <string name="widget_all_label">AI 한도 통합 (Codex · Claude · AGY)</string>
+    <string name="widget_all_description">Codex, Claude Code, Antigravity의 5시간 및 주간 한도를 한눈에 확인합니다.</string>
+    <string name="widget_single_label">AI 한도 개별 위젯</string>
+    <string name="widget_single_description">Codex, Claude Code, Antigravity(Gemini / Claude·GPT) 중 원하는 서비스 하나를 컴팩트하게 표시합니다.</string>
+    <string name="widget_single_config_title">표시할 서비스 선택</string>
+    <string name="notif_channel_reset_name">한도 리셋 완료</string>
+    <string name="notif_channel_reset_desc">5시간 또는 주간 사용 한도가 100%로 복구되었을 때 알립니다.</string>
+    <string name="notif_channel_threshold_name">한도 임계치 경고</string>
+    <string name="notif_channel_threshold_desc">사용량이 설정한 임계치(%)에 도달했을 때 알립니다.</string>
+</resources>

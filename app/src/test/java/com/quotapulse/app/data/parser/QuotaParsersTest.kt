@@ -1,0 +1,179 @@
+package com.quotapulse.app.data.parser
+
+import com.quotapulse.app.data.model.ProviderId
+import com.quotapulse.app.data.model.ProviderStatus
+import com.quotapulse.app.data.model.WindowKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class QuotaParsersTest {
+
+    @Test
+    fun parseCodexWhamUsage_plusPlan_maps5hAndWeeklyByDuration() {
+        val body = """
+            {
+              "email": "dev@example.com",
+              "plan_type": "plus",
+              "rate_limit": {
+                "allowed": true,
+                "limit_reached": false,
+                "primary_window": {
+                  "used_percent": 32,
+                  "limit_window_seconds": 18000,
+                  "reset_after_seconds": 7200,
+                  "reset_at": 1790000000
+                },
+                "secondary_window": {
+                  "used_percent": 65,
+                  "limit_window_seconds": 604800,
+                  "reset_after_seconds": 400000,
+                  "reset_at": 1790400000
+                }
+              }
+            }
+        """.trimIndent()
+
+        val quota = QuotaParsers.parseCodexWhamUsage(body, "oauth", nowEpochMs = 1789992800_000L)
+        assertEquals(ProviderStatus.OK, quota.status)
+        assertEquals("Plus", quota.planLabel)
+        assertEquals("dev@example.com", quota.accountLabel)
+
+        val w5h = quota.windowFor(WindowKind.FIVE_HOUR)
+        val w7d = quota.windowFor(WindowKind.WEEKLY)
+        assertNotNull(w5h)
+        assertNotNull(w7d)
+        assertEquals(32.0, w5h!!.usedPercent, 0.01)
+        assertEquals(68.0, w5h.remainingPercent, 0.01)
+        assertEquals(1790000000_000L, w5h.resetsAtEpochMs)
+        assertEquals(65.0, w7d!!.usedPercent, 0.01)
+    }
+
+    @Test
+    fun parseCodexWhamUsage_teamPlan_primaryIsWeeklyOnly() {
+        val body = """
+            {
+              "plan_type": "team",
+              "rate_limit": {
+                "allowed": true,
+                "limit_reached": false,
+                "primary_window": {
+                  "used_percent": 108,
+                  "limit_window_seconds": 604800,
+                  "reset_at": 1790500000
+                },
+                "secondary_window": null
+              }
+            }
+        """.trimIndent()
+
+        val quota = QuotaParsers.parseCodexWhamUsage(body, "web-cookie")
+        assertEquals(ProviderStatus.OK, quota.status)
+        assertNull(quota.windowFor(WindowKind.FIVE_HOUR))
+        val weekly = quota.windowFor(WindowKind.WEEKLY)
+        assertNotNull(weekly)
+        assertEquals(100.0, weekly!!.clampedUsedPercent, 0.01) // clamped from 108
+    }
+
+    @Test
+    fun parseClaudeUsage_standardAndUltraPlans() {
+        val body = """
+            {
+              "five_hour": {
+                "utilization": 41.5,
+                "resets_at": "2026-11-28T05:00:00Z"
+              },
+              "seven_day": {
+                "utilization": 78.0,
+                "resets_at": "2026-12-03T00:00:00Z"
+              },
+              "seven_day_opus": {
+                "utilization": 0,
+                "resets_at": null
+              },
+              "seven_day_sonnet": {
+                "utilization": 22.0,
+                "resets_at": "2026-12-03T00:00:00Z"
+              }
+            }
+        """.trimIndent()
+
+        val quota = QuotaParsers.parseClaudeUsage(body, "web-cookie", planLabel = "Max")
+        assertEquals(ProviderStatus.OK, quota.status)
+        assertEquals(41.5, quota.windowFor(WindowKind.FIVE_HOUR)!!.usedPercent, 0.01)
+        assertEquals(78.0, quota.windowFor(WindowKind.WEEKLY)!!.usedPercent, 0.01)
+        // Opus with 0% and null resets_at should be skipped, Sonnet kept
+        assertEquals(3, quota.windows.size)
+        assertTrue(quota.windows.any { it.id == "claude_sonnet_weekly" })
+    }
+
+    @Test
+    fun parseClaudeOrganizations_extractsUuidAndPlan() {
+        val body = """
+            [
+              {
+                "uuid": "org-1234-abcd",
+                "name": "Personal",
+                "capabilities": ["chat", "claude_max"]
+              }
+            ]
+        """.trimIndent()
+
+        val parsed = QuotaParsers.parseClaudeOrganizationId(body)
+        assertNotNull(parsed)
+        assertEquals("org-1234-abcd", parsed!!.first)
+        assertEquals("Max", parsed.second)
+    }
+
+    @Test
+    fun parseBridgeResponse_parsesQuotaPulseAndAntigravityGroups() {
+        val body = """
+            {
+              "schemaVersion": 1,
+              "generatedAt": "2026-11-28T04:00:00Z",
+              "providers": [
+                {
+                  "id": "codex",
+                  "status": "OK",
+                  "plan": "Plus",
+                  "source": "bridge",
+                  "windows": [
+                    {"id": "codex_5h", "label": "5시간", "kind": "FIVE_HOUR", "usedPercent": 15.0, "resetsAt": "2026-11-28T07:00:00Z"},
+                    {"id": "codex_weekly", "label": "주간", "kind": "WEEKLY", "usedPercent": 40.0, "resetsAt": "2026-12-02T00:00:00Z"}
+                  ]
+                },
+                {
+                  "id": "antigravity",
+                  "status": "OK",
+                  "plan": "Google AI Pro",
+                  "source": "agy-local",
+                  "windows": [
+                    {"id": "gemini-5h", "label": "Gemini Session", "group": "Gemini", "windowMinutes": 300, "remainingPercent": 82.0},
+                    {"id": "gemini-weekly", "label": "Gemini Weekly", "group": "Gemini", "windowMinutes": 10080, "remainingPercent": 70.0},
+                    {"id": "claude-5h", "label": "Claude + GPT Session", "group": "Claude/GPT", "windowMinutes": 300, "remainingPercent": 12.0},
+                    {"id": "claude-weekly", "label": "Claude + GPT Weekly", "group": "Claude/GPT", "windowMinutes": 10080, "remainingPercent": 45.0}
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val map = QuotaParsers.parseBridgeResponse(body)
+        assertEquals(2, map.size)
+
+        val agy = map[ProviderId.ANTIGRAVITY]!!
+        assertEquals(ProviderStatus.OK, agy.status)
+        assertEquals(listOf("Gemini", "Claude/GPT"), agy.antigravityGroups())
+
+        val gemini5h = agy.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!
+        val cg5h = agy.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT")!!
+        val worst5h = agy.windowFor(WindowKind.FIVE_HOUR)!!
+
+        assertEquals(18.0, gemini5h.usedPercent, 0.01)
+        assertEquals(88.0, cg5h.usedPercent, 0.01)
+        // Combined summary picks the most constrained group (Claude/GPT at 88% used)
+        assertEquals(88.0, worst5h.usedPercent, 0.01)
+    }
+}

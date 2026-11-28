@@ -1,0 +1,155 @@
+package com.quotapulse.app.data.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class ProviderId(
+    val displayName: String,
+    val shortName: String
+) {
+    CODEX("Codex", "Codex"),
+    CLAUDE("Claude Code", "Claude"),
+    ANTIGRAVITY("Antigravity", "AGY")
+}
+
+@Serializable
+enum class WindowKind {
+    FIVE_HOUR,
+    WEEKLY,
+    OTHER
+}
+
+@Serializable
+enum class ProviderStatus {
+    OK,
+    STALE,
+    UNAUTHENTICATED,
+    NOT_CONFIGURED,
+    ERROR
+}
+
+@Serializable
+enum class DataSourceMode(val label: String, val description: String) {
+    AUTO(
+        "하이브리드 자동 (추천)",
+        "PC 브릿지가 연결되면 3개 모두 브릿지에서 가져오고, 실패 시 Codex/Claude는 폰 단독 조회로 폴백합니다."
+    ),
+    BRIDGE_ONLY(
+        "PC 브릿지 전용",
+        "CodexBar serve 또는 경량 PC 브릿지에서만 3개 서비스 한도를 가져옵니다."
+    ),
+    DIRECT_ONLY(
+        "폰 단독 전용",
+        "Codex와 Claude Code를 폰에서 직접 조회합니다. (Antigravity는 ToS 준수를 위해 PC 브릿지 연동 필요)"
+    )
+}
+
+@Serializable
+enum class DisplayMetricMode(val label: String) {
+    REMAINING("남은 한도 (%)"),
+    USED("사용량 (%)")
+}
+
+@Serializable
+enum class SingleWidgetTarget(
+    val label: String,
+    val shortTitle: String,
+    val provider: ProviderId,
+    val groupFilter: String? = null
+) {
+    CODEX("Codex (5h · 주간)", "● Codex", ProviderId.CODEX, null),
+    CLAUDE("Claude Code (5h · 주간)", "● Claude", ProviderId.CLAUDE, null),
+    ANTIGRAVITY_COMBINED("Antigravity 통합 (가장 낮은 잔여율)", "● Antigravity", ProviderId.ANTIGRAVITY, null),
+    ANTIGRAVITY_GEMINI("Antigravity · Gemini 그룹", "● AGY · Gemini", ProviderId.ANTIGRAVITY, "Gemini"),
+    ANTIGRAVITY_CLAUDE_GPT("Antigravity · Claude/GPT 그룹", "● AGY · C/GPT", ProviderId.ANTIGRAVITY, "Claude/GPT")
+}
+
+@Serializable
+data class QuotaWindow(
+    val id: String,
+    val label: String,
+    val group: String? = null,
+    val kind: WindowKind = WindowKind.OTHER,
+    val usedPercent: Double,
+    val resetsAtEpochMs: Long? = null,
+    val resetText: String? = null
+) {
+    val clampedUsedPercent: Double
+        get() = usedPercent.coerceIn(0.0, 100.0)
+
+    val remainingPercent: Double
+        get() = (100.0 - clampedUsedPercent).coerceIn(0.0, 100.0)
+
+    fun displayPercent(mode: DisplayMetricMode): Double =
+        when (mode) {
+            DisplayMetricMode.REMAINING -> remainingPercent
+            DisplayMetricMode.USED -> clampedUsedPercent
+        }
+}
+
+@Serializable
+data class ProviderQuota(
+    val provider: ProviderId,
+    val status: ProviderStatus = ProviderStatus.NOT_CONFIGURED,
+    val planLabel: String? = null,
+    val accountLabel: String? = null,
+    val sourceUsed: String? = null,
+    val windows: List<QuotaWindow> = emptyList(),
+    val updatedAtEpochMs: Long = 0L,
+    val errorMessage: String? = null,
+    val limitReached: Boolean = false
+) {
+    fun windowFor(kind: WindowKind, group: String? = null): QuotaWindow? {
+        val candidates = windows.filter { w ->
+            w.kind == kind && (group == null || w.group.equals(group, ignoreCase = true))
+        }
+        return candidates.maxByOrNull { it.clampedUsedPercent }
+    }
+
+    /**
+     * For Antigravity split view: returns distinct groups (Gemini, Claude/GPT) in stable order.
+     */
+    fun antigravityGroups(): List<String> {
+        val present = windows.mapNotNull { it.group }.distinct()
+        val ordered = mutableListOf<String>()
+        if (present.any { it.equals("Gemini", ignoreCase = true) }) ordered.add("Gemini")
+        if (present.any { it.equals("Claude/GPT", ignoreCase = true) }) ordered.add("Claude/GPT")
+        for (g in present) {
+            if (ordered.none { it.equals(g, ignoreCase = true) }) ordered.add(g)
+        }
+        return ordered
+    }
+}
+
+@Serializable
+data class QuotaSnapshot(
+    val providers: Map<ProviderId, ProviderQuota> = mapOf(
+        ProviderId.CODEX to ProviderQuota(ProviderId.CODEX),
+        ProviderId.CLAUDE to ProviderQuota(ProviderId.CLAUDE),
+        ProviderId.ANTIGRAVITY to ProviderQuota(ProviderId.ANTIGRAVITY)
+    ),
+    val lastSyncedEpochMs: Long = 0L,
+    val isDemoData: Boolean = false
+) {
+    operator fun get(provider: ProviderId): ProviderQuota =
+        providers[provider] ?: ProviderQuota(provider)
+}
+
+@Serializable
+data class AppSettings(
+    val sourceMode: DataSourceMode = DataSourceMode.AUTO,
+    val displayMetricMode: DisplayMetricMode = DisplayMetricMode.REMAINING,
+    val splitAntigravityGroups: Boolean = true,
+    val refreshIntervalMinutes: Int = 30, // 0 = manual only, 15, 30, 60
+    val notifyOnReset: Boolean = true,
+    val notifyOnThreshold: Boolean = true,
+    val thresholdUsedPercent: Int = 80,
+    val bridgeBaseUrl: String = ""
+)
+
+@Serializable
+data class AlertWindowState(
+    val lastUsedPercent: Double = 0.0,
+    val thresholdFired: Boolean = false,
+    val lastResetsAtEpochMs: Long? = null
+)
