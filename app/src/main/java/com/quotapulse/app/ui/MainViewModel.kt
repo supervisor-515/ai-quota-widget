@@ -355,12 +355,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun hasNotificationPermission(): Boolean = repo.notificationManager.hasNotificationPermission()
 
     fun pinWidget(isCombined: Boolean) {
+        val targetClass = if (isCombined) {
+            AllQuotaWidgetProvider::class.java
+        } else {
+            SingleProviderWidgetProvider::class.java
+        }
+        pinWidgetComponent(targetClass)
+    }
+
+    fun pinCompactThreeWidget() {
+        pinWidgetComponent(com.quotapulse.app.widget.CompactThreeWidgetProvider::class.java)
+    }
+
+    private fun pinWidgetComponent(widgetClass: Class<*>) {
         val manager = AppWidgetManager.getInstance(app)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.isRequestPinAppWidgetSupported) {
-            val provider = ComponentName(
-                app,
-                if (isCombined) AllQuotaWidgetProvider::class.java else SingleProviderWidgetProvider::class.java
-            )
+            val provider = ComponentName(app, widgetClass)
             manager.requestPinAppWidget(provider, null, null)
         } else {
             _statusMessage.value = "런처에서 직접 위젯 추가를 이용해 주세요 (홈 화면 길게 누르기 → 위젯 → QuotaPulse)"

@@ -6,6 +6,8 @@
     <string name="widget_all_description">Codex, Claude Code, Antigravity의 5시간 및 주간 한도를 한눈에 확인합니다.</string>
     <string name="widget_single_label">AI 한도 개별 위젯</string>
     <string name="widget_single_description">Codex, Claude Code, Antigravity(Gemini / Claude·GPT) 중 원하는 서비스 하나를 컴팩트하게 표시합니다.</string>
+    <string name="widget_compact_three_label">AI 한도 2×1 (GPT · Claude · Gemini)</string>
+    <string name="widget_compact_three_description">2×1 작은 위젯에 GPT, Claude, Gemini(AGY) 딱 세 개의 5시간·주간 한도를 표시합니다.</string>
     <string name="widget_single_config_title">표시할 서비스 선택</string>
     <string name="notif_channel_reset_name">한도 리셋 완료</string>
     <string name="notif_channel_reset_desc">5시간 또는 주간 사용 한도가 100%로 복구되었을 때 알립니다.</string>

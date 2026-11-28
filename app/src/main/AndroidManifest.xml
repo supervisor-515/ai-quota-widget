@@ -69,6 +69,19 @@
                 android:resource="@xml/widget_single_quota_info" />
         </receiver>
 
+        <receiver
+            android:name=".widget.CompactThreeWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_compact_three_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.quotapulse.app.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_compact_three_info" />
+        </receiver>
+
     </application>
 
 </manifest>

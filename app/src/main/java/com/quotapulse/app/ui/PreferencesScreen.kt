@@ -48,6 +48,7 @@ fun PreferencesScreen(
     onNotifyThresholdChange: (Boolean) -> Unit,
     onThresholdPercentChange: (Int) -> Unit,
     onSendTestNotification: () -> Unit,
+    onPinCompactThreeWidget: () -> Unit,
     onPinCombinedWidget: () -> Unit,
     onPinSingleWidget: () -> Unit,
     onLoadDemo: () -> Unit
@@ -75,17 +76,24 @@ fun PreferencesScreen(
         item {
             SectionCard(title = "홈 화면에 위젯 추가") {
                 Text(
-                    text = "통합 위젯(3개 서비스 + AGY 모델 그룹 분리) 또는 서비스별 컴팩트 위젯을 홈 화면에 바로 배치할 수 있습니다.",
+                    text = "2×1 미니 위젯은 GPT · Claude · Gemini(AGY) 딱 3개만 표시합니다. (왼쪽 이름 탭: 앱 열기 / 오른쪽 게이지 탭: 즉시 새로고침)",
                     color = TextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 18.sp
                 )
                 Button(
+                    onClick = onPinCompactThreeWidget,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = CodexColor)
+                ) {
+                    Text("2×1 미니 위젯 추가 (GPT · Claude · Gemini)", color = Color(0xFF041C14), fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
                     onClick = onPinCombinedWidget,
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = GeminiColor)
+                    border = BorderStroke(1.dp, GeminiColor)
                 ) {
-                    Text("통합 위젯 (4×3) 홈 화면에 추가", color = Color(0xFF04131E), fontWeight = FontWeight.Bold)
+                    Text("통합 위젯 (4×3) 홈 화면에 추가", color = GeminiColor)
                 }
                 OutlinedButton(
                     onClick = onPinSingleWidget,

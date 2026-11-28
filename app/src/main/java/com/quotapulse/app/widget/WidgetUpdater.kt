@@ -25,5 +25,12 @@ object WidgetUpdater {
         singleIds.forEach { id ->
             SingleProviderWidgetProvider.updateWidget(appContext, manager, id, isRefreshing)
         }
+
+        val compactThreeIds = manager.getAppWidgetIds(
+            ComponentName(appContext, CompactThreeWidgetProvider::class.java)
+        )
+        compactThreeIds.forEach { id ->
+            CompactThreeWidgetProvider.updateWidget(appContext, manager, id, isRefreshing)
+        }
     }
 }

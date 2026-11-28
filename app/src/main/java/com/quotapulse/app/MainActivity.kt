@@ -185,6 +185,7 @@ class MainActivity : ComponentActivity() {
                                 onNotifyThresholdChange = { vm.updateNotifyOnThreshold(it) },
                                 onThresholdPercentChange = { vm.updateThresholdPercent(it) },
                                 onSendTestNotification = { vm.sendTestNotification() },
+                                onPinCompactThreeWidget = { vm.pinCompactThreeWidget() },
                                 onPinCombinedWidget = { vm.pinWidget(isCombined = true) },
                                 onPinSingleWidget = { vm.pinWidget(isCombined = false) },
                                 onLoadDemo = { vm.loadDemoPreview() }
