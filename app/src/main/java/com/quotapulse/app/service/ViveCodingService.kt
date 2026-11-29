@@ -201,6 +201,13 @@ class ViveCodingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val standbyPi = PendingIntent.getActivity(
+            this,
+            6004,
+            com.quotapulse.app.ui.standby.ViveStandbyActivity.createIntent(this),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tile_vive)
             .setContentTitle("Vive 코딩 모드 · $remLabel 남음 (1분마다 갱신)")
@@ -209,6 +216,7 @@ class ViveCodingService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(openPi)
+            .addAction(0, "스탠바이", standbyPi)
             .addAction(0, "지금 갱신", refreshPi)
             .addAction(0, "중지", stopPi)
             .build()

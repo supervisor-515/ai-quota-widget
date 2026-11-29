@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -44,6 +45,7 @@ fun PreferencesScreen(
     onRequestNotificationPermission: () -> Unit,
     onToggleViveCoding: () -> Unit,
     onAddViveQuickTile: () -> Unit,
+    onOpenStandby: () -> Unit = {},
     onDisplayMetricChange: (DisplayMetricMode) -> Unit,
     onSplitAntigravityChange: (Boolean) -> Unit,
     onRefreshIntervalChange: (Int) -> Unit,
@@ -92,7 +94,7 @@ fun PreferencesScreen(
                 badgeColor = if (viveActive) CodexColor else TextMuted
             ) {
                 Text(
-                    text = "상단 빠른 설정창의 'Vive 코딩' 버튼을 누르면 알림을 띄우고 2시간 동안 1분마다 위젯을 자동 업데이트한 뒤 자동 종료됩니다.",
+                    text = "상단 빠른 설정창의 'Vive 코딩' 버튼을 누르면 알림을 띄우고 2시간 동안 1분마다 위젯을 자동 업데이트한 뒤 자동 종료됩니다. 폰을 가로로 거치하고 스탠바이 화면을 열면 3개 한도가 크게 표시됩니다.",
                     color = TextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 18.sp
@@ -109,6 +111,14 @@ fun PreferencesScreen(
                         color = Color(0xFF041C14),
                         fontWeight = FontWeight.Bold
                     )
+                }
+                Button(
+                    onClick = onOpenStandby,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = IndigoColor.copy(alpha = 0.16f))
+                ) {
+                    Text("가로 스탠바이 화면 열기 (GPT · Claude · Gemini)", color = IndigoColor, fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(
                     onClick = onAddViveQuickTile,

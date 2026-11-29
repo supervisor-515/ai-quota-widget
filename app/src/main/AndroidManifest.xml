@@ -30,6 +30,14 @@
         </activity>
 
         <activity
+            android:name=".ui.standby.ViveStandbyActivity"
+            android:exported="false"
+            android:label="@string/standby_title"
+            android:launchMode="singleTop"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@style/Theme.QuotaPulse.Standby" />
+        <activity
             android:name=".ui.WebLoginActivity"
             android:exported="false"
             android:label="@string/web_login_title"
