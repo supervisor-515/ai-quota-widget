@@ -412,8 +412,16 @@ private fun WeeklyStrip(window: QuotaWindow?, brand: Color, mode: DisplayMetricM
             Text(text = "주간", color = StandbyTextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.width(6.dp))
             val cd = window?.let { TimeFormatter.formatCountdown(it.resetsAtEpochMs, it.resetText, nowMs) }.orEmpty()
+            val abs = window?.let { TimeFormatter.formatResetAbsolute(it.resetsAtEpochMs) }.orEmpty()
             if (cd.isNotBlank()) {
-                Text(text = "↻ $cd", color = StandbyTextMuted.copy(alpha = 0.7f), fontSize = 11.sp)
+                Text(
+                    text = if (abs.isNotBlank()) "↻ $cd ($abs)" else "↻ $cd",
+                    color = StandbyTextMuted.copy(alpha = 0.75f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
             }
             Spacer(Modifier.weight(1f))
             Text(

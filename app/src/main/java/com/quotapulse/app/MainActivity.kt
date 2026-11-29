@@ -64,11 +64,8 @@ class MainActivity : ComponentActivity() {
                 val settings by vm.settings.collectAsState()
                 val isRefreshing by vm.isRefreshing.collectAsState()
                 val statusMessage by vm.statusMessage.collectAsState()
-                val bridgeTestResult by vm.bridgeTestResult.collectAsState()
                 val credentials by vm.credentials.collectAsState()
                 val codexOAuthPending by vm.codexOAuthPending.collectAsState()
-                val isScanningLan by vm.isScanningLan.collectAsState()
-                val discoveredBridges by vm.discoveredBridges.collectAsState()
                 val viveEndsAtMs by vm.viveEndsAtMs.collectAsState()
 
                 val nowForVive = System.currentTimeMillis()
@@ -172,17 +169,8 @@ class MainActivity : ComponentActivity() {
                                 onOpenStandby = { context.startActivity(ViveStandbyActivity.createIntent(context)) }
                             )
                             1 -> ConnectionsScreen(
-                                settings = settings,
                                 credentials = credentials,
-                                bridgeTestResult = bridgeTestResult,
                                 codexOAuthPending = codexOAuthPending,
-                                isScanningLan = isScanningLan,
-                                discoveredBridges = discoveredBridges,
-                                onSelectSourceMode = { vm.updateSourceMode(it) },
-                                onSaveBridge = { url, token -> vm.saveBridgeConfig(url, token) },
-                                onTestBridge = { url, token -> vm.testBridge(url, token) },
-                                onClearBridge = { vm.clearBridgeConfig() },
-                                onScanLanBridges = { vm.scanLanForBridges() },
                                 onStartCodexBrowserOAuth = {
                                     vm.startCodexBrowserOAuth { authUrl ->
                                         val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))

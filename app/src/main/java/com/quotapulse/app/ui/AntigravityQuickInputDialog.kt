@@ -39,8 +39,8 @@ import com.quotapulse.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
 /**
- * Dialog allowing phone-only users (without a PC bridge) to quickly track Antigravity (agy)
- * quotas either by pasting `Settings > Models` / `/usage` text or adjusting quick sliders + reset timers.
+ * Dialog allowing users to manually enter or paste Antigravity (AGY)
+ * quotas and reset timers from Settings > Models.
  */
 @Composable
 fun AntigravityQuickInputDialog(
@@ -77,7 +77,7 @@ fun AntigravityQuickInputDialog(
         shape = RoundedCornerShape(20.dp),
         title = {
             Text(
-                text = "Antigravity (agy) 빠른 입력",
+                text = "Antigravity 수동 입력",
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 17.sp
@@ -91,7 +91,7 @@ fun AntigravityQuickInputDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "입력한 리셋 시간이 지나면 PC가 없어도 위젯이 자동으로 100% 리셋 상태로 갱신되고 알림을 보냅니다.",
+                    text = "입력한 초기화 시간이 지나면 앱과 위젯이 자동으로 100% 복구 상태로 갱신되고 알림을 보냅니다.",
                     color = TextMuted,
                     fontSize = 11.sp,
                     lineHeight = 16.sp
@@ -105,17 +105,17 @@ fun AntigravityQuickInputDialog(
                     FilterChip(
                         selected = tab == 1,
                         onClick = { tab = 1 },
-                        label = { Text("/usage 붙여넣기") }
+                        label = { Text("텍스트 붙여넣기") }
                     )
                 }
 
                 if (tab == 0) {
-                    Text("Gemini 그룹 (남은 한도 %)", color = GeminiColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    QuickSliderRow("5시간 남음", g5h) { g5h = it }
+                    Text("Gemini 모델 그룹 (남은 한도 %)", color = GeminiColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    QuickSliderRow("5시간 세션 남음", g5h) { g5h = it }
                     OutlinedTextField(
                         value = g5hReset,
                         onValueChange = { g5hReset = it },
-                        label = { Text("Gemini 5h 리셋까지 (예: 3h 20m)") },
+                        label = { Text("Gemini 5h 초기화까지 (예: 3h 20m)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -123,18 +123,18 @@ fun AntigravityQuickInputDialog(
                     OutlinedTextField(
                         value = g7dReset,
                         onValueChange = { g7dReset = it },
-                        label = { Text("Gemini 주간 리셋까지 (예: 4d 10h)") },
+                        label = { Text("Gemini 주간 초기화까지 (예: 4d 10h)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     Spacer(Modifier.height(4.dp))
-                    Text("Claude / GPT 그룹 (남은 한도 %)", color = IndigoColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    QuickSliderRow("5시간 남음", c5h) { c5h = it }
+                    Text("Claude / GPT 모델 그룹 (남은 한도 %)", color = IndigoColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    QuickSliderRow("5시간 세션 남음", c5h) { c5h = it }
                     OutlinedTextField(
                         value = c5hReset,
                         onValueChange = { c5hReset = it },
-                        label = { Text("Claude/GPT 5h 리셋까지 (예: 2h 10m)") },
+                        label = { Text("Claude/GPT 5h 초기화까지 (예: 2h 10m)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -142,7 +142,7 @@ fun AntigravityQuickInputDialog(
                     OutlinedTextField(
                         value = c7dReset,
                         onValueChange = { c7dReset = it },
-                        label = { Text("Claude/GPT 주간 리셋까지 (예: 5d 2h)") },
+                        label = { Text("Claude/GPT 주간 초기화까지 (예: 5d 2h)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -162,10 +162,10 @@ fun AntigravityQuickInputDialog(
                     OutlinedTextField(
                         value = pasteText,
                         onValueChange = { pasteText = it },
-                        label = { Text("Models / agy /usage 텍스트 붙여넣기") },
+                        label = { Text("Settings → Models 화면 텍스트 붙여넣기") },
                         placeholder = {
                             Text(
-                                "예:\nGemini: Weekly 82% (resets in 4d 6h), Five Hour 95% (resets in 3h 10m)\nClaude/GPT: Weekly 64% (resets in 2d 5h), Five Hour 20% (resets in 45m)",
+                                "예:\nGemini: Weekly 82% (refreshes in 4d 6h), Five Hour 95% (refreshes in 3h 10m)\nClaude/GPT: Weekly 64% (refreshes in 2d 5h), Five Hour 20% (refreshes in 45m)",
                                 fontSize = 11.sp
                             )
                         },

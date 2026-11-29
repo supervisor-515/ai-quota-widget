@@ -98,6 +98,10 @@ class AntigravityWebScraper(private val context: Context) {
 
                 var clickedModelsTab = false
                 var attempts = 0
+                var bestParsed: ProviderQuota? = null
+
+                fun richnessScore(q: ProviderQuota): Int =
+                    q.windows.size * 10 + q.windows.count { it.resetsAtEpochMs != null } * 20
 
                 val poller = object : Runnable {
                     override fun run() {
@@ -112,21 +116,28 @@ class AntigravityWebScraper(private val context: Context) {
                                     provider = ProviderId.ANTIGRAVITY,
                                     status = ProviderStatus.UNAUTHENTICATED,
                                     sourceUsed = "agy-web",
-                                    errorMessage = "Antigravity 웹 로그인이 만료되었습니다. 다시 로그인해 주세요."
+                                    errorMessage = "Antigravity 웹 로그인이 만료되었습니다. 연동 탭에서 다시 로그인해 주세요."
                                 )
                             )
                             return
                         }
 
-                        wv.evaluateJavascript(
-                            "(function(){ return (document.body && document.body.innerText) ? document.body.innerText : ''; })();"
-                        ) { raw ->
+                        wv.evaluateJavascript(EXTRACT_MODELS_TEXT_JS) { raw ->
                             if (finished) return@evaluateJavascript
                             val text = decodeJsString(raw)
                             val parsed = QuotaParsers.parseAntigravityWebPageText(text)
                             if (parsed != null && parsed.windows.isNotEmpty()) {
-                                finishWith(parsed)
-                                return@evaluateJavascript
+                                val prev = bestParsed
+                                if (prev == null || richnessScore(parsed) >= richnessScore(prev)) {
+                                    bestParsed = parsed
+                                }
+                                val missingResetForUsed = parsed.windows.any {
+                                    it.clampedUsedPercent > 0.0 && it.resetsAtEpochMs == null
+                                }
+                                if (!missingResetForUsed || attempts >= 4) {
+                                    finishWith(bestParsed ?: parsed)
+                                    return@evaluateJavascript
+                                }
                             }
 
                             // If page opened on General settings, try clicking the "Models" menu item automatically
@@ -136,14 +147,19 @@ class AntigravityWebScraper(private val context: Context) {
                             }
 
                             if (attempts >= 16) {
-                                finishWith(
-                                    ProviderQuota(
-                                        provider = ProviderId.ANTIGRAVITY,
-                                        status = ProviderStatus.ERROR,
-                                        sourceUsed = "agy-web",
-                                        errorMessage = "Models 한도 화면을 찾지 못했습니다. Antigravity 웹 로그인을 다시 열어 Models 화면을 확인해 주세요."
+                                val fallback = bestParsed
+                                if (fallback != null) {
+                                    finishWith(fallback)
+                                } else {
+                                    finishWith(
+                                        ProviderQuota(
+                                            provider = ProviderId.ANTIGRAVITY,
+                                            status = ProviderStatus.ERROR,
+                                            sourceUsed = "agy-web",
+                                            errorMessage = "Models 한도 화면을 찾지 못했습니다. 연동 탭에서 Antigravity 웹 로그인을 다시 열어 확인해 주세요."
+                                        )
                                     )
-                                )
+                                }
                             } else {
                                 mainHandler.postDelayed(this, 1200L)
                             }
@@ -219,6 +235,47 @@ class AntigravityWebScraper(private val context: Context) {
                 .trim()
             return if (cleaned.contains("Chrome/")) cleaned else FALLBACK_MOBILE_CHROME_UA
         }
+
+        val EXTRACT_MODELS_TEXT_JS = """
+            (function() {
+                var chunks = [];
+                if (document.body && document.body.innerText) {
+                    chunks.push(document.body.innerText);
+                }
+                var seen = {};
+                if (chunks.length > 0) {
+                    var baseLines = chunks[0].split('\n');
+                    for (var k = 0; k < baseLines.length; k++) {
+                        seen[baseLines[k].trim()] = true;
+                    }
+                }
+                function collect(root) {
+                    if (!root || !root.querySelectorAll) return;
+                    var els = root.querySelectorAll('*');
+                    for (var i = 0; i < els.length; i++) {
+                        var el = els[i];
+                        if (el.shadowRoot) {
+                            var st = (el.shadowRoot.innerText || el.shadowRoot.textContent || '').trim();
+                            if (st && !seen[st]) {
+                                chunks.push(st);
+                                seen[st] = true;
+                            }
+                            collect(el.shadowRoot);
+                        }
+                        if (el.getAttribute) {
+                            var label = (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+                            if (label && label.length >= 4 && label.length <= 220 && !seen[label] &&
+                                /(refresh|reset|초기화|리셋|새로고침|hour|min|day|시간|분|일|\d+%)/i.test(label)) {
+                                chunks.push(label);
+                                seen[label] = true;
+                            }
+                        }
+                    }
+                }
+                collect(document);
+                return chunks.join('\n');
+            })();
+        """.trimIndent()
 
         private val CLICK_MODELS_JS = """
             (function() {

@@ -515,17 +515,26 @@ class WebLoginActivity : ComponentActivity() {
                 if (wv != null && !isFinishing) {
                     val url = wv.url.orEmpty()
                     if (url.contains("antigravity.google.com")) {
-                        wv.evaluateJavascript(
-                            "(function(){ return (document.body && document.body.innerText) ? document.body.innerText : ''; })();"
-                        ) { raw ->
+                        wv.evaluateJavascript(AntigravityWebScraper.EXTRACT_MODELS_TEXT_JS) { raw ->
                             val text = decodeJsString(raw)
                             val parsed = QuotaParsers.parseAntigravityWebPageText(text)
                             if (parsed != null && parsed.windows.isNotEmpty()) {
-                                capturedAgyQuota = parsed
+                                val prev = capturedAgyQuota
+                                val prevScore = prev?.let { it.windows.size * 10 + it.windows.count { w -> w.resetsAtEpochMs != null } * 20 } ?: -1
+                                val nextScore = parsed.windows.size * 10 + parsed.windows.count { w -> w.resetsAtEpochMs != null } * 20
+                                if (nextScore >= prevScore) {
+                                    capturedAgyQuota = parsed
+                                }
                                 sessionDetected = true
-                                val g5 = parsed.windowFor(WindowKind.FIVE_HOUR, "Gemini")?.remainingPercent?.roundToInt()
-                                val g7 = parsed.windowFor(WindowKind.WEEKLY, "Gemini")?.remainingPercent?.roundToInt()
-                                statusHint = "AGY 한도 감지됨 ✓ (Gemini 5h ${g5 ?: "--"}% / 7d ${g7 ?: "--"}%) — '연동 완료'를 누르세요"
+                                val best = capturedAgyQuota ?: parsed
+                                val g5w = best.windowFor(WindowKind.FIVE_HOUR, "Gemini")
+                                val g7w = best.windowFor(WindowKind.WEEKLY, "Gemini")
+                                val g5 = g5w?.remainingPercent?.roundToInt()
+                                val g7 = g7w?.remainingPercent?.roundToInt()
+                                val resetHint = g5w?.resetsAtEpochMs?.let {
+                                    " · ↻ ${com.quotapulse.app.data.model.TimeFormatter.formatCountdown(it)}"
+                                }.orEmpty()
+                                statusHint = "AGY 한도 감지됨 ✓ (Gemini 5h ${g5 ?: "--"}% / 7d ${g7 ?: "--"}%$resetHint) — '연동 완료'를 누르세요"
                             }
                         }
                     }

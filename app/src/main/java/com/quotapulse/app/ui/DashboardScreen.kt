@@ -293,11 +293,19 @@ private fun HeroRing(
             Spacer(Modifier.width(5.dp))
             Text(text = label, color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
-        val countdown = w5h?.let { TimeFormatter.formatCountdown(it.resetsAtEpochMs, it.resetText) }.orEmpty()
+        val cd5h = w5h?.let { TimeFormatter.formatCountdown(it.resetsAtEpochMs, it.resetText) }.orEmpty()
+        val cd7d = w7d?.let { TimeFormatter.formatCountdown(it.resetsAtEpochMs, it.resetText) }.orEmpty()
+        val ringFooter = when {
+            cd5h.isNotBlank() -> "↻ $cd5h"
+            cd7d.isNotBlank() -> "7d ↻ $cd7d"
+            else -> " "
+        }
         Text(
-            text = if (countdown.isNotBlank()) "↻ $countdown" else " ",
+            text = ringFooter,
             color = TextMuted,
-            fontSize = 10.sp
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -331,9 +339,9 @@ private fun StandbyLaunchStrip(viveActive: Boolean, remainingLabel: String?, onC
             )
             Text(
                 text = if (viveActive && remainingLabel != null) {
-                    "$remainingLabel 남음 · 폰을 눕혀 거치하면 3개 한도가 크게 보여요"
+                    "$remainingLabel 남음 · 폰을 가로로 거치해 3개 한도를 크게 확인하세요"
                 } else {
-                    "폰을 가로로 거치해 GPT · Claude · Gemini를 크게 띄워두기"
+                    "폰을 가로로 거치해 GPT · Claude · Gemini 한도와 초기화 시간을 크게 보기"
                 },
                 color = TextMuted,
                 fontSize = 11.sp,
@@ -357,7 +365,7 @@ private fun OnboardingCard(onNavigateConnections: () -> Unit, onLoadDemo: () -> 
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("3개 AI 한도를 한눈에", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Text(
-                text = "연동 탭에서 ChatGPT 브라우저 로그인 / Claude 웹 로그인을 하거나, 샘플 데이터로 위젯 모양을 먼저 미리볼 수 있습니다.",
+                text = "연동 탭에서 ChatGPT · Claude · Antigravity 계정을 연결하면 5시간·주간 한도와 초기화 시간을 실시간으로 확인하고 홈 위젯에 띄울 수 있습니다.",
                 color = TextSecondary,
                 fontSize = 13.sp,
                 lineHeight = 19.sp
@@ -507,7 +515,7 @@ private fun AntigravityProviderCard(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("AGY 빠른 업데이트 · /usage 붙여넣기", color = IndigoColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("수동 입력 · Models 텍스트 붙여넣기", color = IndigoColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
 
         if (quota.status == ProviderStatus.STALE && !quota.errorMessage.isNullOrBlank()) {
@@ -542,8 +550,8 @@ private fun ModelGroupPanel(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(text = "$title 모델 그룹", color = color, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            w5h?.let { QuotaWindowBar("5시간", it, color, mode) }
-            w7d?.let { QuotaWindowBar("주간", it, color, mode) }
+            w5h?.let { QuotaWindowBar("5시간 세션", it, color, mode) }
+            w7d?.let { QuotaWindowBar("주간 (7일)", it, color, mode) }
             if (w5h == null && w7d == null) {
                 Text("$title 한도 데이터 없음", color = TextMuted, fontSize = 12.sp)
             }
@@ -587,10 +595,17 @@ private fun ProviderCardHeader(quota: ProviderQuota, brandColor: Color) {
             }
         }
 
+        val sourceLabel = when (quota.sourceUsed) {
+            "oauth" -> "OAuth"
+            "web-cookie", "agy-web" -> "웹 연동"
+            "manual" -> "수동 입력"
+            "demo" -> "샘플"
+            else -> "연동됨"
+        }
         val (statusText, statusColor) = when (quota.status) {
-            ProviderStatus.OK -> (quota.sourceUsed ?: "연결됨") to brandColor
+            ProviderStatus.OK -> sourceLabel to brandColor
             ProviderStatus.STALE -> "캐시됨" to WarnColor
-            ProviderStatus.UNAUTHENTICATED -> "재인증 필요" to DangerColor
+            ProviderStatus.UNAUTHENTICATED -> "재로그인 필요" to DangerColor
             ProviderStatus.ERROR -> "오류" to DangerColor
             ProviderStatus.NOT_CONFIGURED -> "미연동" to TextMuted
         }
@@ -614,6 +629,18 @@ private fun QuotaWindowBar(
     val barColor = statusColorFor(window.clampedUsedPercent, brandColor)
     val countdown = TimeFormatter.formatCountdown(window.resetsAtEpochMs, window.resetText)
     val absTime = TimeFormatter.formatResetAbsolute(window.resetsAtEpochMs)
+    val resetCaption = when {
+        countdown.isNotBlank() && absTime.isNotBlank() -> {
+            if (countdown.contains("리셋") || countdown.contains("초기화")) {
+                "↻ $countdown · $absTime"
+            } else {
+                "↻ $countdown 후 초기화 ($absTime)"
+            }
+        }
+        countdown.isNotBlank() -> "↻ $countdown"
+        window.clampedUsedPercent <= 0.0 -> "미사용 · 첫 사용 시 초기화 타이머 시작"
+        else -> ""
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Row(
@@ -622,9 +649,9 @@ private fun QuotaWindowBar(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(text = title, color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                if (countdown.isNotBlank()) {
+                if (resetCaption.isNotBlank()) {
                     Text(
-                        text = if (absTime.isNotBlank()) "↻ $countdown · $absTime" else "↻ $countdown",
+                        text = resetCaption,
                         color = TextMuted,
                         fontSize = 11.sp
                     )
@@ -668,7 +695,7 @@ private fun QuotaWindowBar(
 @Composable
 private fun EmptyOrErrorNotice(quota: ProviderQuota) {
     val isError = quota.status == ProviderStatus.ERROR || quota.status == ProviderStatus.UNAUTHENTICATED
-    val msg = quota.errorMessage ?: "연동 탭에서 로그인 또는 PC 브릿지를 설정하세요."
+    val msg = quota.errorMessage ?: "연동 탭에서 계정을 연결해 주세요."
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (isError) WarnColor.copy(alpha = 0.08f) else CardSurfaceAlt.copy(alpha = 0.6f),

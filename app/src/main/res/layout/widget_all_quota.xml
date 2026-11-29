@@ -351,7 +351,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:singleLine="true"
-                android:text="PC 브릿지"
+                android:text="미연동"
                 android:textColor="#64748B"
                 android:textSize="9sp" />
         </LinearLayout>
