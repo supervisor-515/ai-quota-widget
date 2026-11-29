@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.quotapulse.app.data.model.ProviderId
@@ -87,7 +88,9 @@ class AntigravityWebScraper(private val context: Context) {
                     cm.setAcceptThirdPartyCookies(this, true)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    settings.userAgentString = MOBILE_CHROME_UA
+                    settings.databaseEnabled = true
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    settings.userAgentString = buildChromeUserAgent(settings.userAgentString)
                     // Give virtual layout dimensions so responsive UI renders Models panel
                     layout(0, 0, 1080, 1920)
                 }
@@ -197,9 +200,25 @@ class AntigravityWebScraper(private val context: Context) {
     companion object {
         const val BASE_URL = "https://antigravity.google.com/remote"
         const val MODELS_URL = "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models"
+        const val LOGIN_URL =
+            "https://accounts.google.com/ServiceLogin?passive=1209600&continue=https%3A%2F%2Fantigravity.google.com%2Fremote%3FsettingsOpen%3Dtrue%26settingsScreen%3DModels&followup=https%3A%2F%2Fantigravity.google.com%2Fremote%3FsettingsOpen%3Dtrue%26settingsScreen%3DModels"
 
-        private const val MOBILE_CHROME_UA =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        private const val FALLBACK_MOBILE_CHROME_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36"
+
+        /**
+         * Preserves the device's real Chromium engine version so Sec-CH-UA matches User-Agent,
+         * while stripping the WebView markers ("; wv" and "Version/4.0") that cause login pages to fail.
+         */
+        fun buildChromeUserAgent(defaultUa: String?): String {
+            if (defaultUa.isNullOrBlank()) return FALLBACK_MOBILE_CHROME_UA
+            val cleaned = defaultUa
+                .replace("; wv", "")
+                .replace(Regex("Version/\\d+(?:\\.\\d+)*\\s*"), "")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+            return if (cleaned.contains("Chrome/")) cleaned else FALLBACK_MOBILE_CHROME_UA
+        }
 
         private val CLICK_MODELS_JS = """
             (function() {

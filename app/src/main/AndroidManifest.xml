@@ -39,9 +39,11 @@
             android:theme="@style/Theme.QuotaPulse.Standby" />
         <activity
             android:name=".ui.WebLoginActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false"
             android:label="@string/web_login_title"
-            android:theme="@style/Theme.QuotaPulse" />
+            android:theme="@style/Theme.QuotaPulse"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".widget.SingleWidgetConfigActivity"
