@@ -1,20 +1,152 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">QuotaPulse</string>
-    <string name="web_login_title">웹 로그인 연동</string>
-    <string name="widget_all_label">AI 한도 통합 (Codex · Claude · AGY)</string>
-    <string name="widget_all_description">Codex, Claude Code, Antigravity의 5시간·주간 한도와 초기화 시간을 한눈에 확인합니다.</string>
-    <string name="widget_single_label">AI 한도 개별 위젯</string>
-    <string name="widget_single_description">Codex, Claude Code, Antigravity(Gemini / Claude·GPT) 중 원하는 서비스 하나를 컴팩트하게 표시합니다.</string>
-    <string name="widget_compact_three_label">AI 한도 2×1 (GPT · Claude · Gemini)</string>
-    <string name="widget_compact_three_description">2×1 미니 위젯에 GPT, Claude, Gemini(AGY) 세 서비스의 5시간·주간 한도를 표시합니다.</string>
-    <string name="widget_single_config_title">표시할 서비스 선택</string>
-    <string name="notif_channel_reset_name">한도 초기화 완료</string>
-    <string name="notif_channel_reset_desc">5시간 또는 주간 사용 한도가 100%로 초기화되었을 때 알립니다.</string>
-    <string name="notif_channel_threshold_name">한도 임계치 경고</string>
-    <string name="notif_channel_threshold_desc">사용량이 설정한 임계치(%)에 도달했을 때 알립니다.</string>
-    <string name="tile_vive_label">Vive 코딩</string>
-    <string name="notif_channel_vive_name">Vive 코딩 실시간 갱신</string>
-    <string name="notif_channel_vive_desc">Vive 코딩 모드 실행 중 2시간 동안 1분마다 한도를 업데이트합니다.</string>
-    <string name="standby_title">Vive 스탠바이</string>
+    <string name="web_login_title">LOGIN</string>
+    <string name="standby_title">STANDBY</string>
+    <string name="tile_vive_label">VIVE</string>
+
+    <!-- Widget picker (launcher) -->
+    <string name="widget_all_label">QUOTA 4×3</string>
+    <string name="widget_all_description">GPT / CLAUDE / AGY · 5H · WK</string>
+    <string name="widget_single_label">QUOTA 2×1 SINGLE</string>
+    <string name="widget_single_description">서비스 1개 · 5H · WK</string>
+    <string name="widget_compact_three_label">QUOTA 2×1 MINI</string>
+    <string name="widget_compact_three_description">GPT / CLD / GEM · 5H</string>
+    <string name="widget_single_config_title">서비스 선택</string>
+
+    <!-- 5-1. 공통 -->
+    <string name="svc_gpt">GPT CODEX</string>
+    <string name="svc_claude">CLAUDE CODE</string>
+    <string name="svc_gemini">GEMINI AGY</string>
+    <string name="svc_agy_gemini">AGY GEMINI</string>
+    <string name="svc_agy_cgpt">AGY CLAUDE/GPT</string>
+    <string name="svc_agy_cgpt_short">AGY C/GPT</string>
+    <string name="svc_short_gpt">GPT</string>
+    <string name="svc_short_claude">CLD</string>
+    <string name="svc_short_gemini">GEM</string>
+    <string name="unit_weekly">WK %1$d</string>
+    <string name="unit_reset_hm">↻ %1$dH%2$02d</string>
+    <string name="unit_reset_dh">↻ %1$dD%2$02d</string>
+    <string name="unit_5h">5H</string>
+    <string name="metric_remaining" formatted="false">남은 %</string>
+    <string name="metric_used" formatted="false">쓴 %</string>
+    <string name="state_none">--</string>
+    <string name="state_login">LOGIN ●</string>
+    <string name="state_stale">%1$dH AGO</string>
+    <string name="state_stale_min">%1$dM AGO</string>
+    <string name="state_on">ON</string>
+    <string name="tab_quota">한도</string>
+    <string name="tab_connect">연동</string>
+    <string name="tab_settings">설정</string>
+
+    <!-- 5-2. 앱 / 한도(메인) -->
+    <string name="home_header">QUOTAPULSE</string>
+    <string name="home_lowest_label">LOWEST / %1$s 5H</string>
+    <string name="home_sync">SYNC %1$s</string>
+    <string name="home_vive_cta">VIVE MODE %1$s →</string>
+    <string name="home_vive_cta_idle">VIVE MODE →</string>
+    <string name="home_refresh_a11y">새로고침</string>
+
+    <!-- 5-3. 앱 / 연동 (CONNECT) -->
+    <string name="connect_header">CONNECT</string>
+    <string name="connect_login_btn">LOGIN</string>
+    <string name="connect_manage_btn">관리</string>
+    <string name="connect_disconnect">연동 해제</string>
+    <string name="connect_keystore_note">기기 내 암호화 보관</string>
+    <string name="connect_web_login">WEB LOGIN</string>
+    <string name="connect_token_toggle">TOKEN</string>
+    <string name="connect_oauth_pending">BROWSER ●</string>
+    <string name="connect_callback_url">CALLBACK URL</string>
+    <string name="connect_done">완료</string>
+    <string name="connect_save">저장</string>
+    <string name="connect_access_token">ACCESS TOKEN</string>
+    <string name="connect_refresh_token">REFRESH TOKEN</string>
+    <string name="connect_account_id">ACCOUNT ID</string>
+    <string name="connect_session_key">SESSION KEY</string>
+    <string name="connect_oauth_token">OAUTH TOKEN</string>
+
+    <!-- 5-4. 앱 / 설정 (SETTINGS) -->
+    <string name="settings_header">SETTINGS</string>
+    <string name="settings_vive">VIVE MODE</string>
+    <string name="settings_vive_standby">스탠바이</string>
+    <string name="settings_vive_tile">타일 추가</string>
+    <string name="settings_metric">표시</string>
+    <string name="settings_refresh">갱신</string>
+    <string name="settings_refresh_15m">15M</string>
+    <string name="settings_refresh_30m">30M</string>
+    <string name="settings_refresh_1h">1H</string>
+    <string name="settings_refresh_off">OFF</string>
+    <string name="settings_agy_split">AGY 분리</string>
+    <string name="settings_reset_alert">리셋 알림</string>
+    <string name="settings_low_alert">경고</string>
+    <string name="settings_low_threshold">%1$d%%</string>
+    <string name="settings_add_widget">위젯 추가</string>
+    <string name="settings_widget_theme">위젯</string>
+    <string name="settings_widget_light">LIGHT</string>
+    <string name="settings_widget_dark">DARK</string>
+    <string name="settings_widget_all">4×3</string>
+    <string name="settings_widget_mini">2×1 MINI</string>
+    <string name="settings_widget_single">2×1 SINGLE</string>
+    <string name="settings_test_notif">테스트 알림</string>
+    <string name="settings_notif_perm">알림 권한</string>
+
+    <!-- 5-5. 앱 / 첫 실행 -->
+    <string name="onboard_connect">CONNECT →</string>
+    <string name="onboard_sample">SAMPLE</string>
+    <string name="sample_badge">SAMPLE ●</string>
+
+    <!-- 5-6. 위젯 -->
+    <string name="w_header_5h">QUOTA / 5H</string>
+    <string name="w_header_all">QUOTA</string>
+    <string name="w_footer_metric" formatted="false">남은 %</string>
+    <string name="w_sync_time">%1$s</string>
+    <string name="w_plan_pro">PRO</string>
+    <string name="w_plan_max">MAX</string>
+    <string name="w_agy_title">AGY</string>
+    <string name="w_tap_refresh_a11y">새로고침</string>
+    <string name="w_picker_title">서비스 선택</string>
+    <string name="w_picker_opt_gpt">GPT</string>
+    <string name="w_picker_opt_claude">CLAUDE</string>
+    <string name="w_picker_opt_agy">AGY</string>
+    <string name="w_picker_opt_agy_gemini">AGY GEMINI</string>
+    <string name="w_picker_opt_agy_cgpt">AGY C/GPT</string>
+
+    <!-- 5-7. Vive 모드 / 스탠바이 / 알림 / 타일 -->
+    <string name="vive_badge">VIVE ● %1$s</string>
+    <string name="standby_menu_refresh">새로고침</string>
+    <string name="standby_menu_vive">VIVE 모드</string>
+    <string name="standby_menu_night">야간 모드</string>
+    <string name="standby_menu_close">닫기</string>
+    <string name="notif_vive_title">VIVE %1$s</string>
+    <string name="notif_vive_body">GPT %1$s / CLAUDE %2$s / GEMINI %3$s</string>
+    <string name="notif_vive_action_standby">STANDBY</string>
+    <string name="notif_vive_action_refresh">REFRESH</string>
+    <string name="notif_vive_action_stop">STOP</string>
+    <string name="notif_channel_vive_name">VIVE 모드</string>
+    <string name="notif_channel_vive_desc">실시간 한도 및 남은 시간 표시</string>
+    <string name="notif_reset_title">QUOTA RESET</string>
+    <string name="notif_reset_body">%1$s %2$s → 100%%</string>
+    <string name="notif_low_title">LOW QUOTA ●</string>
+    <string name="notif_low_body">%1$s %2$s / %3$d%% / %4$s</string>
+    <string name="notif_channel_alert_name">한도 알림</string>
+    <string name="notif_channel_alert_desc">한도 리셋 및 저한도 경고</string>
+    <string name="tile_title">VIVE</string>
+    <string name="tile_on_sub">%1$s</string>
+    <string name="tile_off_sub">OFF</string>
+    <string name="toast_vive_start">VIVE ● 2:00</string>
+    <string name="toast_vive_stop">VIVE OFF</string>
+
+    <!-- 5-8. 오류 및 상태 메시지 -->
+    <string name="msg_sync_ok">동기화 완료</string>
+    <string name="msg_sync_fail">동기화 실패 ●</string>
+    <string name="msg_login_ok">%1$s 연결됨</string>
+    <string name="msg_login_cancel">로그인 취소</string>
+    <string name="msg_widget_added">위젯 추가 완료</string>
+    <string name="msg_widget_exists">이미 추가된 위젯</string>
+    <string name="msg_tile_added">타일 추가 완료</string>
+    <string name="msg_tile_manual">빠른 설정 → VIVE 타일 추가</string>
+    <string name="msg_disconnected">연동 해제</string>
+    <string name="msg_test_sent">테스트 알림 발송</string>
+    <string name="msg_need_perm">알림 권한 필요 ●</string>
+    <string name="msg_widget_manual">홈 화면 → 위젯 → QuotaPulse</string>
 </resources>

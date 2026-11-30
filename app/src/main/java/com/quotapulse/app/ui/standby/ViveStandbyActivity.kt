@@ -47,7 +47,7 @@ class ViveStandbyActivity : ComponentActivity() {
 
                 StandbyScreen(
                     snapshot = snapshot,
-                    mode = settings.displayMetricMode,
+                    settings = settings,
                     viveEndsAtMs = viveEndsAt,
                     onRefresh = { refreshNow() },
                     onStartVive = { ViveCodingService.start(this) },

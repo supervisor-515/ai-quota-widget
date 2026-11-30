@@ -30,8 +30,8 @@ enum class ProviderStatus {
 
 @Serializable
 enum class DisplayMetricMode(val label: String) {
-    REMAINING("남은 한도 (%)"),
-    USED("사용량 (%)")
+    REMAINING("남은 %"),
+    USED("쓴 %")
 }
 
 @Serializable
@@ -41,11 +41,11 @@ enum class SingleWidgetTarget(
     val provider: ProviderId,
     val groupFilter: String? = null
 ) {
-    CODEX("Codex (5h · 주간)", "● Codex", ProviderId.CODEX, null),
-    CLAUDE("Claude Code (5h · 주간)", "● Claude", ProviderId.CLAUDE, null),
-    ANTIGRAVITY_COMBINED("Antigravity 통합 (가장 낮은 잔여율)", "● Antigravity", ProviderId.ANTIGRAVITY, null),
-    ANTIGRAVITY_GEMINI("Antigravity · Gemini 그룹", "● AGY · Gemini", ProviderId.ANTIGRAVITY, "Gemini"),
-    ANTIGRAVITY_CLAUDE_GPT("Antigravity · Claude/GPT 그룹", "● AGY · C/GPT", ProviderId.ANTIGRAVITY, "Claude/GPT")
+    CODEX("GPT", "GPT", ProviderId.CODEX, null),
+    CLAUDE("CLAUDE", "CLAUDE", ProviderId.CLAUDE, null),
+    ANTIGRAVITY_COMBINED("AGY", "AGY", ProviderId.ANTIGRAVITY, null),
+    ANTIGRAVITY_GEMINI("AGY GEMINI", "AGY GEMINI", ProviderId.ANTIGRAVITY, "Gemini"),
+    ANTIGRAVITY_CLAUDE_GPT("AGY C/GPT", "AGY C/GPT", ProviderId.ANTIGRAVITY, "Claude/GPT")
 }
 
 @Serializable
@@ -147,7 +147,8 @@ data class AppSettings(
     val refreshIntervalMinutes: Int = 30, // 0 = manual only, 15, 30, 60
     val notifyOnReset: Boolean = true,
     val notifyOnThreshold: Boolean = true,
-    val thresholdUsedPercent: Int = 80
+    val thresholdUsedPercent: Int = 80,
+    val widgetDark: Boolean = false
 )
 
 @Serializable

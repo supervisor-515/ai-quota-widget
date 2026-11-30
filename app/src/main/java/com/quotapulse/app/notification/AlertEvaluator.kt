@@ -17,7 +17,10 @@ data class QuotaAlertEvent(
     val provider: ProviderId,
     val windowLabel: String,
     val type: AlertType,
-    val usedPercent: Double
+    val usedPercent: Double,
+    val kind: WindowKind = WindowKind.OTHER,
+    val group: String? = null,
+    val resetsAtEpochMs: Long? = null
 )
 
 data class AlertEvaluationResult(
@@ -86,7 +89,10 @@ object AlertEvaluator {
                                 provider = providerId,
                                 windowLabel = fullLabel,
                                 type = AlertType.RESET_COMPLETED,
-                                usedPercent = currentUsed
+                                usedPercent = currentUsed,
+                                kind = window.kind,
+                                group = window.group,
+                                resetsAtEpochMs = window.resetsAtEpochMs
                             )
                         )
                     }
@@ -107,7 +113,10 @@ object AlertEvaluator {
                                 provider = providerId,
                                 windowLabel = fullLabel,
                                 type = AlertType.THRESHOLD_REACHED,
-                                usedPercent = currentUsed
+                                usedPercent = currentUsed,
+                                kind = window.kind,
+                                group = window.group,
+                                resetsAtEpochMs = window.resetsAtEpochMs
                             )
                         )
                     }

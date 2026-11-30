@@ -7,92 +7,81 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.quotapulse.app.R
 
-// ── Surfaces (deep, slightly blue-tinted neutrals) ───────────────────────────
-val DarkBg = Color(0xFF07090E)
-val CardSurface = Color(0xFF10141C)
-val CardSurfaceAlt = Color(0xFF171D28)
-val BorderSubtle = Color(0xFF222A38)
-val TrackColor = Color(0xFF1E2532)
+// ── B · Dot Matrix palette ──────────────────────────────────────────────────
+val Ink = Color(0xFF000000)          // screen background
+val InkRaised = Color(0xFF111111)    // raised tile
+val InkLine = Color(0xFF262626)      // hairline divider
+val InkTrack = Color(0xFF2E2E2E)     // empty dot
+val Paper = Color(0xFFEDEDED)        // light card / primary button
+val PaperText = Color(0xFF111111)
+val Fg = Color(0xFFF2F2F2)           // primary text
+val FgMuted = Color(0xFF9A9A9A)      // secondary text
+val FgDim = Color(0xFF8A8A8A)        // filled dot (weekly)
+val Alert = Color(0xFFFF3B42)        // the only accent: low quota / error
+val AlertOnPaper = Color(0xFFB5121B)
 
-// ── Text ────────────────────────────────────────────────────────────────────
-val TextPrimary = Color(0xFFF5F7FA)
-val TextSecondary = Color(0xFFB8C2D3)
-val TextMuted = Color(0xFF6E7A90)
+// ── Fonts ───────────────────────────────────────────────────────────────────
+val DotFont = FontFamily(Font(R.font.doto_black, FontWeight.Black))
+val MonoFont = FontFamily(
+    Font(R.font.space_mono_regular, FontWeight.Normal),
+    Font(R.font.space_mono_bold, FontWeight.Bold)
+)
 
-// ── Brand accents ───────────────────────────────────────────────────────────
-val CodexColor = Color(0xFF34D399)
-val ClaudeColor = Color(0xFFF0936F)
-val GeminiColor = Color(0xFF60A5FA)
-val IndigoColor = Color(0xFFA78BFA)
+// ── Legacy aliases (screens not yet rewritten keep compiling, now in B tones) ─
+val DarkBg = Ink
+val CardSurface = InkRaised
+val CardSurfaceAlt = Color(0xFF181818)
+val BorderSubtle = InkLine
+val TrackColor = InkTrack
+val TextPrimary = Fg
+val TextSecondary = Color(0xFFC4C4C4)
+val TextMuted = FgMuted
+val CodexColor = Paper
+val ClaudeColor = Paper
+val GeminiColor = Paper
+val IndigoColor = Paper
+val WarnColor = Alert
+val DangerColor = Alert
 
-// Second stop for brand gradients (rings / bars)
-val CodexColorDeep = Color(0xFF0EA5A0)
-val ClaudeColorDeep = Color(0xFFD9577A)
-val GeminiColorDeep = Color(0xFF7C6CF6)
-val IndigoColorDeep = Color(0xFF6366F1)
+fun statusColorFor(usedPercent: Double, brandColor: Color): Color =
+    if (usedPercent >= 80.0) Alert else brandColor
 
-val WarnColor = Color(0xFFFBBF24)
-val DangerColor = Color(0xFFF87171)
-
-fun statusColorFor(usedPercent: Double, brandColor: Color): Color = when {
-    usedPercent >= 90.0 -> DangerColor
-    usedPercent >= 75.0 -> WarnColor
-    else -> brandColor
-}
-
-/** Returns the deep gradient partner for a brand color (falls back to a darker tint). */
-fun deepPartnerFor(color: Color): Color = when (color) {
-    CodexColor -> CodexColorDeep
-    ClaudeColor -> ClaudeColorDeep
-    GeminiColor -> GeminiColorDeep
-    IndigoColor -> IndigoColorDeep
-    WarnColor -> Color(0xFFF97316)
-    DangerColor -> Color(0xFFE11D48)
-    else -> color.copy(alpha = 0.7f)
-}
-
-fun brandGradient(color: Color): Brush =
-    Brush.linearGradient(listOf(color, deepPartnerFor(color)))
-
-/** Subtle vertical card fill with a faint brand glow at the top. */
-fun cardGlow(color: Color): Brush =
-    Brush.verticalGradient(
-        0f to color.copy(alpha = 0.10f),
-        0.45f to CardSurface,
-        1f to CardSurface
-    )
+fun deepPartnerFor(color: Color): Color = color
+fun brandGradient(color: Color): Brush = Brush.linearGradient(listOf(color, color))
+fun cardGlow(color: Color): Brush = Brush.verticalGradient(listOf(InkRaised, InkRaised))
 
 private val DarkScheme = darkColorScheme(
-    primary = GeminiColor,
-    onPrimary = Color(0xFF04131E),
-    secondary = CodexColor,
-    tertiary = ClaudeColor,
-    background = DarkBg,
-    onBackground = TextPrimary,
-    surface = CardSurface,
-    onSurface = TextPrimary,
-    surfaceVariant = CardSurfaceAlt,
+    primary = Paper,
+    onPrimary = PaperText,
+    secondary = Paper,
+    tertiary = Paper,
+    background = Ink,
+    onBackground = Fg,
+    surface = InkRaised,
+    onSurface = Fg,
+    surfaceVariant = Color(0xFF181818),
     onSurfaceVariant = TextSecondary,
-    surfaceContainer = CardSurface,
-    outline = BorderSubtle,
-    error = DangerColor
+    surfaceContainer = InkRaised,
+    outline = InkLine,
+    error = Alert
 )
 
 private val AppTypography = Typography(
-    headlineSmall = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp),
-    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.1).sp),
+    headlineSmall = TextStyle(fontFamily = MonoFont, fontSize = 22.sp, fontWeight = FontWeight.Bold),
+    titleMedium = TextStyle(fontFamily = MonoFont, fontSize = 15.sp, fontWeight = FontWeight.Bold),
     bodyMedium = TextStyle(fontSize = 13.sp, lineHeight = 19.sp),
-    labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp)
+    bodySmall = TextStyle(fontSize = 11.sp, lineHeight = 16.sp),
+    labelLarge = TextStyle(fontFamily = MonoFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
+    labelSmall = TextStyle(fontFamily = MonoFont, fontSize = 10.sp, letterSpacing = 1.sp)
 )
 
 @Composable
 fun QuotaPulseTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = DarkScheme,
-        typography = AppTypography,
-        content = content
-    )
+    MaterialTheme(colorScheme = DarkScheme, typography = AppTypography, content = content)
 }
