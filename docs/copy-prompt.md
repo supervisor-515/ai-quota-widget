@@ -16,6 +16,7 @@
 - 주요 화면: 홈 위젯(여러 크기), 앱(한도 / 연동 / 설정), **Vive 모드**(2시간 동안 1분마다 갱신), 가로 **스탠바이** 화면, 진행 알림, 빠른 설정 타일.
 - Antigravity는 Gemini 그룹과 Claude/GPT 그룹이 따로 있다.
 - Antigravity 한도 **수동 입력 기능은 없앴다.** 관련 문구(붙여넣기, 직접 입력 등)는 쓰지 마라.
+- **PC 브릿지도 없앴다.** 모든 데이터는 폰에서 각 서비스에 로그인해 가져온다. 브릿지·Wi-Fi 검색·데이터 출처 선택 관련 문구는 쓰지 마라.
 
 ## 3. 디자인 톤 (가장 중요)
 
@@ -91,11 +92,6 @@
 | `connect_header` | CONNECT |
 | `connect_login_btn` | LOGIN |
 | `connect_manage_btn` | (연결된 서비스 관리 버튼) |
-| `connect_bridge_label` | PC BRIDGE |
-| `connect_bridge_use` | USE |
-| `connect_bridge_scanning` | (Wi-Fi 검색 중 표시) |
-| `connect_source_label` | SOURCE |
-| `connect_source_auto/pc/phone` | AUTO / PC / PHONE |
 | `connect_disconnect` | (연동 해제 버튼) |
 | `connect_keystore_note` | (토큰을 기기에 암호화 보관한다는 표기. 문장 말고 한 줄 라벨로) |
 
@@ -157,7 +153,6 @@
 ### 5-8. 오류·상태 메시지
 스낵바·토스트로 뜨는 메시지다. 이것도 한 줄, 최대 24자로 쓴다.
 - 동기화 성공 / 실패
-- 브릿지 연결 성공 / 실패
 - 로그인 완료 / 취소
 - 위젯 추가됨 / 이미 있음
 - 빠른 설정 타일 추가됨 / 수동 추가 안내
