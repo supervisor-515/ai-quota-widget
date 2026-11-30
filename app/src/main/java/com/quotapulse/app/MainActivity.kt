@@ -73,7 +73,6 @@ import com.quotapulse.app.ui.theme.PaperText
 
 class MainActivity : ComponentActivity() {
 
-    private var pendingPairingUri by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,7 +80,6 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        extractPairingDeepLink(intent)
 
         setContent {
             QuotaPulseTheme {
@@ -94,11 +92,8 @@ class MainActivity : ComponentActivity() {
                 val history by vm.history.collectAsState()
                 val isRefreshing by vm.isRefreshing.collectAsState()
                 val statusMessage by vm.statusMessage.collectAsState()
-                val bridgeTestResult by vm.bridgeTestResult.collectAsState()
                 val credentials by vm.credentials.collectAsState()
                 val codexOAuthPending by vm.codexOAuthPending.collectAsState()
-                val isScanningLan by vm.isScanningLan.collectAsState()
-                val discoveredBridges by vm.discoveredBridges.collectAsState()
                 val viveEndsAtMs by vm.viveEndsAtMs.collectAsState()
 
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -115,14 +110,6 @@ class MainActivity : ComponentActivity() {
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-                }
-
-                // Handle quotapulse://bridge?url=...&token=... QR deep link
-                LaunchedEffect(pendingPairingUri) {
-                    val uri = pendingPairingUri ?: return@LaunchedEffect
-                    pendingPairingUri = null
-                    selectedTab = 1
-                    vm.applyBridgePairingUri(uri)
                 }
 
                 val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -213,16 +200,7 @@ class MainActivity : ComponentActivity() {
                                 snapshot = snapshot,
                                 settings = settings,
                                 credentials = credentials,
-                                bridgeTestResult = bridgeTestResult,
                                 codexOAuthPending = codexOAuthPending,
-                                isScanningLan = isScanningLan,
-                                discoveredBridges = discoveredBridges,
-                                onSelectSourceMode = { vm.updateSourceMode(it) },
-                                onSaveBridge = { url, token -> vm.saveBridgeConfig(url, token) },
-                                onTestBridge = { url, token -> vm.testBridge(url, token) },
-                                onClearBridge = { vm.clearBridgeConfig() },
-                                onScanLanBridges = { vm.scanLanForBridges() },
-                                onApplyBridgePairingUri = { vm.applyBridgePairingUri(it) },
                                 onStartCodexBrowserOAuth = {
                                     vm.startCodexBrowserOAuth { authUrl ->
                                         val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
@@ -282,21 +260,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        extractPairingDeepLink(intent)
-    }
-
-    private fun extractPairingDeepLink(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme.equals("quotapulse", ignoreCase = true) &&
-            data.host.equals("bridge", ignoreCase = true)
-        ) {
-            pendingPairingUri = data.toString()
         }
     }
 }

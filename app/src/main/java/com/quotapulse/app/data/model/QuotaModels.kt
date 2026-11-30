@@ -29,22 +29,6 @@ enum class ProviderStatus {
 }
 
 @Serializable
-enum class DataSourceMode(val label: String, val description: String) {
-    AUTO(
-        "하이브리드 자동 (추천)",
-        "PC 브릿지가 연결되면 3개 모두 브릿지에서 가져오고, 실패 시 Codex/Claude는 폰 단독 조회로 폴백합니다."
-    ),
-    BRIDGE_ONLY(
-        "PC 브릿지 전용",
-        "CodexBar serve 또는 경량 PC 브릿지에서만 3개 서비스 한도를 가져옵니다."
-    ),
-    DIRECT_ONLY(
-        "폰 단독 전용",
-        "PC 브릿지 없이 Codex·Claude Code·Antigravity를 폰에서 직접 조회합니다."
-    )
-}
-
-@Serializable
 enum class DisplayMetricMode(val label: String) {
     REMAINING("남은 한도 (%)"),
     USED("사용량 (%)")
@@ -106,7 +90,7 @@ data class QuotaWindow(
     fun withAutoResetApplied(nowEpochMs: Long = System.currentTimeMillis()): QuotaWindow {
         val resetAt = resetsAtEpochMs ?: return this
         return if (nowEpochMs >= resetAt && clampedUsedPercent > 0.0) {
-            copy(usedPercent = 0.0, resetText = "리셋됨")
+            copy(usedPercent = 0.0, resetText = "초기화됨")
         } else {
             this
         }
@@ -172,7 +156,6 @@ data class QuotaSnapshot(
 
 @Serializable
 data class AppSettings(
-    val sourceMode: DataSourceMode = DataSourceMode.AUTO,
     val displayMetricMode: DisplayMetricMode = DisplayMetricMode.REMAINING,
     val splitAntigravityGroups: Boolean = true,
     val refreshIntervalMinutes: Int = 30, // 0 = manual only, 15, 30, 60
@@ -187,7 +170,6 @@ data class AppSettings(
     val quietHoursEnabled: Boolean = false,
     val quietStartHour: Int = 23,
     val quietEndHour: Int = 8,
-    val bridgeBaseUrl: String = "",
     val widgetTheme: WidgetTheme = WidgetTheme.DARK,
     val widgetOpacityPercent: Int = 92,
     val compactThreeSlots: List<SingleWidgetTarget> = listOf(

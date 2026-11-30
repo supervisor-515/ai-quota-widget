@@ -31,10 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quotapulse.app.R
 import com.quotapulse.app.data.model.AppSettings
-import com.quotapulse.app.data.model.DataSourceMode
 import com.quotapulse.app.data.model.ProviderId
-import com.quotapulse.app.data.network.DiscoveredBridge
-import com.quotapulse.app.ui.components.Segmented
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import com.quotapulse.app.data.model.ProviderStatus
@@ -52,16 +49,7 @@ fun ConnectionsScreen(
     snapshot: QuotaSnapshot,
     settings: AppSettings,
     credentials: CredentialStatus,
-    bridgeTestResult: String?,
     codexOAuthPending: Boolean,
-    isScanningLan: Boolean,
-    discoveredBridges: List<DiscoveredBridge>,
-    onSelectSourceMode: (DataSourceMode) -> Unit,
-    onSaveBridge: (url: String, token: String) -> Unit,
-    onTestBridge: (url: String, token: String) -> Unit,
-    onClearBridge: () -> Unit,
-    onScanLanBridges: () -> Unit,
-    onApplyBridgePairingUri: (String) -> Boolean,
     onStartCodexBrowserOAuth: () -> Unit,
     onCompleteCodexOAuthManualUrl: (String) -> Unit,
     onLaunchWebLogin: (ProviderId) -> Unit,
@@ -78,10 +66,6 @@ fun ConnectionsScreen(
     var codexAccount by remember { mutableStateOf("") }
     var claudeSession by remember { mutableStateOf("") }
     var claudeOAuth by remember { mutableStateOf("") }
-    var bridgeUrl by remember(settings.bridgeBaseUrl) { mutableStateOf(settings.bridgeBaseUrl) }
-    var bridgeToken by remember { mutableStateOf("") }
-    var pairing by remember { mutableStateOf("") }
-    var showPair by remember { mutableStateOf(false) }
 
     val codexOn = credentials.hasCodexCookie || credentials.hasCodexOAuth
     val claudeOn = credentials.hasClaudeCookie || credentials.hasClaudeOAuth
@@ -167,79 +151,6 @@ fun ConnectionsScreen(
                     Disconnect { onClearAntigravity(); open = null }
                 }
             }
-        }
-
-        // PC BRIDGE (optional)
-        item {
-            Spacer(Modifier.height(26.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Mono(stringResource(R.string.connect_bridge_label), color = FgMuted, size = 10.sp, modifier = Modifier.weight(1f))
-                if (isScanningLan) {
-                    Mono(stringResource(R.string.connect_bridge_scanning), color = FgMuted, size = 10.sp)
-                } else {
-                    PillButton(stringResource(R.string.connect_bridge_scan), onScanLanBridges, primary = false, height = 32.dp)
-                }
-                Spacer(Modifier.padding(horizontal = 3.dp))
-                PillButton(stringResource(R.string.connect_bridge_pair), { showPair = !showPair }, primary = false, height = 32.dp)
-            }
-            Spacer(Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                discoveredBridges.forEach { found ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .border(1.dp, InkLine, RoundedCornerShape(16.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Mono(found.label, bold = true, size = 12.sp, spacing = 0.sp)
-                            Mono(found.url, color = FgMuted, size = 10.sp, spacing = 0.sp)
-                        }
-                        PillButton(stringResource(R.string.connect_bridge_use), { bridgeUrl = found.url }, primary = false, height = 32.dp)
-                    }
-                }
-                AnimatedVisibility(visible = showPair) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MonoField(pairing, { pairing = it }, "quotapulse://bridge?…", secret = false)
-                        PillButton(stringResource(R.string.connect_done), {
-                            if (onApplyBridgePairingUri(pairing)) { pairing = ""; showPair = false }
-                        }, Modifier.fillMaxWidth())
-                    }
-                }
-                MonoField(bridgeUrl, { bridgeUrl = it }, stringResource(R.string.connect_bridge_url), secret = false)
-                MonoField(bridgeToken, { bridgeToken = it }, stringResource(R.string.connect_bridge_token))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton(stringResource(R.string.connect_bridge_test), { onTestBridge(bridgeUrl, bridgeToken) }, Modifier.weight(1f), primary = false, height = 40.dp)
-                    PillButton(stringResource(R.string.connect_save), { onSaveBridge(bridgeUrl, bridgeToken) }, Modifier.weight(1f), height = 40.dp)
-                }
-                if (!bridgeTestResult.isNullOrBlank()) {
-                    Mono(bridgeTestResult, color = FgMuted, size = 10.sp, spacing = 0.sp)
-                }
-                if (settings.bridgeBaseUrl.isNotBlank()) {
-                    Disconnect { onClearBridge(); bridgeUrl = "" }
-                }
-            }
-        }
-
-        // SOURCE
-        item {
-            Spacer(Modifier.height(22.dp))
-            HorizontalDivider(color = InkLine)
-            Row(modifier = Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Mono(stringResource(R.string.connect_source_label), size = 12.sp, spacing = 0.sp, modifier = Modifier.weight(1f))
-                Segmented(
-                    listOf(
-                        DataSourceMode.AUTO to stringResource(R.string.connect_source_auto),
-                        DataSourceMode.BRIDGE_ONLY to stringResource(R.string.connect_source_pc),
-                        DataSourceMode.DIRECT_ONLY to stringResource(R.string.connect_source_phone)
-                    ),
-                    settings.sourceMode,
-                    onSelectSourceMode
-                )
-            }
-            HorizontalDivider(color = InkLine)
         }
 
         item {

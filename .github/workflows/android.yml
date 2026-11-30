@@ -19,9 +19,6 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
-      - name: Run PC bridge tests
-        run: python3 -m unittest discover -s bridge -v
-
       - name: Run Android unit tests & build Debug APK
         run: ./gradlew testDebugUnitTest assembleDebug
 

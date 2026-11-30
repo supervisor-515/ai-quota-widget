@@ -27,14 +27,6 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:host="bridge"
-                    android:scheme="quotapulse" />
-            </intent-filter>
         </activity>
 
         <activity
@@ -48,9 +40,11 @@
 
         <activity
             android:name=".ui.WebLoginActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false"
             android:label="@string/web_login_title"
-            android:theme="@style/Theme.QuotaPulse" />
+            android:theme="@style/Theme.QuotaPulse"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".widget.SingleWidgetConfigActivity"

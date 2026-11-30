@@ -11,7 +11,6 @@ import androidx.lifecycle.viewModelScope
 import com.quotapulse.app.QuotaPulseApp
 import com.quotapulse.app.R
 import com.quotapulse.app.data.model.AppSettings
-import com.quotapulse.app.data.model.DataSourceMode
 import com.quotapulse.app.data.model.DisplayMetricMode
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderQuota
@@ -23,8 +22,6 @@ import com.quotapulse.app.data.model.SingleWidgetTarget
 import com.quotapulse.app.data.model.WidgetTheme
 import com.quotapulse.app.data.model.WindowKind
 import com.quotapulse.app.data.network.CodexOAuthManager
-import com.quotapulse.app.data.network.DiscoveredBridge
-import com.quotapulse.app.data.network.LanBridgeScanner
 import com.quotapulse.app.data.network.OAuthFlowSession
 import com.quotapulse.app.data.parser.QuotaParsers
 import com.quotapulse.app.data.storage.SecurePrefs
@@ -46,7 +43,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 data class CredentialStatus(
-    val hasBridgeToken: Boolean = false,
     val hasCodexCookie: Boolean = false,
     val hasCodexOAuth: Boolean = false,
     val hasClaudeCookie: Boolean = false,
@@ -73,9 +69,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
-    private val _bridgeTestResult = MutableStateFlow<String?>(null)
-    val bridgeTestResult: StateFlow<String?> = _bridgeTestResult.asStateFlow()
-
     private val _credentials = MutableStateFlow(readCredentialStatus())
     val credentials: StateFlow<CredentialStatus> = _credentials.asStateFlow()
 
@@ -85,12 +78,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     @Volatile
     private var manualOAuthOverride = false
-
-    private val _isScanningLan = MutableStateFlow(false)
-    val isScanningLan: StateFlow<Boolean> = _isScanningLan.asStateFlow()
-
-    private val _discoveredBridges = MutableStateFlow<List<DiscoveredBridge>>(emptyList())
-    val discoveredBridges: StateFlow<List<DiscoveredBridge>> = _discoveredBridges.asStateFlow()
 
     override fun onCleared() {
         codexOAuth.cancelServer()
@@ -169,73 +156,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshNow()
             }
         }
-    }
-
-    fun scanLanForBridges() {
-        if (_isScanningLan.value) return
-        viewModelScope.launch {
-            _isScanningLan.value = true
-            _discoveredBridges.value = emptyList()
-            try {
-                val found = LanBridgeScanner.scan()
-                _discoveredBridges.value = found
-                _statusMessage.value = if (found.isEmpty()) str(R.string.msg_bridge_fail) else "PC BRIDGE ${found.size}"
-            } finally {
-                _isScanningLan.value = false
-            }
-        }
-    }
-
-    /**
-     * Parses `quotapulse://bridge?url=http://...&token=...` (from PC bridge QR code or clipboard)
-     * or raw JSON `{"url":"...","token":"..."}`, saves credentials, and tests + refreshes immediately.
-     */
-    fun applyBridgePairingUri(rawInput: String): Boolean {
-        val trimmed = rawInput.trim()
-        if (trimmed.isBlank()) {
-            _statusMessage.value = str(R.string.msg_bridge_fail)
-            return false
-        }
-
-        var url: String? = null
-        var token: String? = null
-
-        if (trimmed.startsWith("quotapulse://", ignoreCase = true)) {
-            val uri = Uri.parse(trimmed)
-            url = uri.getQueryParameter("url")?.trim()
-            token = uri.getQueryParameter("token")?.trim()
-        } else if (trimmed.startsWith("{")) {
-            try {
-                val obj = lenientJson.parseToJsonElement(trimmed).jsonObject
-                url = obj["url"]?.jsonPrimitive?.contentOrNull?.trim()
-                token = obj["token"]?.jsonPrimitive?.contentOrNull?.trim()
-            } catch (_: Exception) {
-            }
-        }
-
-        if (url.isNullOrBlank()) {
-            _statusMessage.value = str(R.string.msg_bridge_fail)
-            return false
-        }
-
-        updateSettings {
-            it.copy(
-                bridgeBaseUrl = url,
-                sourceMode = if (it.sourceMode == DataSourceMode.DIRECT_ONLY) DataSourceMode.AUTO else it.sourceMode
-            )
-        }
-        if (!token.isNullOrBlank()) {
-            store.secure.putSecret(SecurePrefs.KEY_BRIDGE_TOKEN, token)
-        }
-        reloadCredentialStatus()
-        _statusMessage.value = str(R.string.msg_bridge_ok)
-        testBridge(url, token.orEmpty())
-        refreshNow()
-        return true
-    }
-
-    fun updateSourceMode(mode: DataSourceMode) {
-        updateSettings { it.copy(sourceMode = mode) }
     }
 
     fun updateDisplayMetricMode(mode: DisplayMetricMode) {
@@ -372,39 +292,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Bridge & Provider Credentials ---
-
-    fun saveBridgeConfig(url: String, bearerToken: String) {
-        updateSettings { it.copy(bridgeBaseUrl = url.trim()) }
-        if (bearerToken.isNotBlank()) {
-            store.secure.putSecret(SecurePrefs.KEY_BRIDGE_TOKEN, bearerToken.trim())
-        }
-        reloadCredentialStatus()
-        _statusMessage.value = str(R.string.msg_bridge_ok)
-    }
-
-    fun clearBridgeConfig() {
-        updateSettings { it.copy(bridgeBaseUrl = "") }
-        store.secure.putSecret(SecurePrefs.KEY_BRIDGE_TOKEN, null)
-        reloadCredentialStatus()
-        _bridgeTestResult.value = null
-        _statusMessage.value = str(R.string.msg_disconnected)
-    }
-
-    fun testBridge(url: String, tokenInput: String) {
-        viewModelScope.launch {
-            _bridgeTestResult.value = str(R.string.connect_bridge_scanning)
-            val effectiveToken = tokenInput.ifBlank { store.secure.getSecret(SecurePrefs.KEY_BRIDGE_TOKEN) }
-            val result = repo.testBridgeConnection(url, effectiveToken)
-            _bridgeTestResult.value = if (result.isSuccess) {
-                val found = result.providers.keys.joinToString(" / ") { it.name }.ifBlank { "--" }
-                "OK ● ${result.detectedEndpoint} · $found"
-            } else {
-                "FAIL ● ${result.errorMessage}"
-            }
-        }
-    }
-
     fun saveCodexTokens(accessToken: String, refreshToken: String, accountId: String) {
         if (accessToken.isNotBlank()) store.secure.putSecret(SecurePrefs.KEY_CODEX_ACCESS_TOKEN, accessToken.trim())
         if (refreshToken.isNotBlank()) store.secure.putSecret(SecurePrefs.KEY_CODEX_REFRESH_TOKEN, refreshToken.trim())
@@ -535,7 +422,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun readCredentialStatus(): CredentialStatus = CredentialStatus(
-        hasBridgeToken = store.secure.hasSecret(SecurePrefs.KEY_BRIDGE_TOKEN),
         hasCodexCookie = store.secure.hasSecret(SecurePrefs.KEY_CODEX_COOKIE),
         hasCodexOAuth = store.secure.hasSecret(SecurePrefs.KEY_CODEX_ACCESS_TOKEN) ||
             store.secure.hasSecret(SecurePrefs.KEY_CODEX_REFRESH_TOKEN),

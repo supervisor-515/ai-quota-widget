@@ -70,7 +70,7 @@ class CompactThreeWidgetProvider : AppWidgetProvider() {
                 views.setTextColor(ids[2], if (login) p.alert else p.text)
                 WidgetBinder.bindNumber(context, views, ids[1], if (login) null else entry.w5h, settings, p, 22f)
                 views.setOnClickPendingIntent(ids[1], refreshPi)
-                val reset = entry.w5h?.let { TimeFormatter.formatResetShort(it.resetsAtEpochMs, now).removePrefix("↻ ") }.orEmpty()
+                val reset = entry.w5h?.let { TimeFormatter.formatWindowReset(it, now).removePrefix("↻ ") }.orEmpty()
                 if (settings.compactThreeShowReset && reset.isNotBlank()) {
                     views.setViewVisibility(ids[3], View.VISIBLE)
                     views.setTextViewText(ids[3], reset)

@@ -19,6 +19,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 object QuotaParsers {
 
@@ -510,111 +516,23 @@ object QuotaParsers {
         nowEpochMs: Long = System.currentTimeMillis()
     ): ProviderQuota? {
         if (rawText.isBlank()) return null
+
+        // If user pasted directly from antigravity.google.com/remote Models screen, handle that seamlessly
+        if (inputIsRemaining) {
+            parseAntigravityWebPageText(rawText, nowEpochMs)?.let { parsed ->
+                return parsed.copy(planLabel = parsed.planLabel ?: "수동 입력", sourceUsed = "manual")
+            }
+        }
+
         val windows = mutableListOf<QuotaWindow>()
         var currentGroup = "Gemini"
 
         val lines = rawText.lines().map { it.trim() }.filter { it.isNotBlank() }
         val pctRegex = Regex("""(\d+(?:\.\d+)?)\s*%""")
-        val resetRegex = Regex("""(?:resets?\s+in|리셋|남음)\s*[:：]?\s*((?:\d+\s*[d일]\s*)?(?:\d+\s*[h시간]\s*)?(?:\d+\s*[m분])?)""", RegexOption.IGNORE_CASE)
 
-        fun addOrReplace(group: String, kind: WindowKind, pct: Double, resetMs: Long?) {
+        fun addOrReplace(group: String, kind: WindowKind, pct: Double, resetMs: Long?, resetText: String?) {
             val clamped = pct.coerceIn(0.0, 100.0)
             val used = if (inputIsRemaining) (100.0 - clamped) else clamped
-            val id = "${group.lowercase().replace("/", "_")}_${if (kind == WindowKind.FIVE_HOUR) "5h" else "weekly"}"
-            val label = "$group ${if (kind == WindowKind.FIVE_HOUR) "5h" else "주간"}"
-            windows.removeAll { it.id == id }
-            windows.add(
-                QuotaWindow(
-                    id = id,
-                    label = label,
-                    group = group,
-                    kind = kind,
-                    usedPercent = used,
-                    resetsAtEpochMs = resetMs
-                )
-            )
-        }
-
-        for (line in lines) {
-            val lower = line.lowercase()
-            if (lower.contains("claude") || lower.contains("gpt")) {
-                currentGroup = "Claude/GPT"
-            } else if (lower.contains("gemini")) {
-                currentGroup = "Gemini"
-            }
-
-            // Split inline comma-separated clauses like "Weekly 99.7% (resets in 104h 26m), Five Hour 100%"
-            val clauses = line.split(",", "|", "·")
-            for (clause in clauses) {
-                val cLower = clause.lowercase()
-                val pctMatch = pctRegex.find(clause) ?: continue
-                val pct = pctMatch.groupValues[1].toDoubleOrNull() ?: continue
-                val resetDur = resetRegex.find(clause)?.groupValues?.getOrNull(1)
-                val resetMs = parseDurationToMs(resetDur)?.let { nowEpochMs + it }
-
-                val kind = when {
-                    cLower.contains("week") || cLower.contains("7d") || cLower.contains("주간") || cLower.contains("7일") -> WindowKind.WEEKLY
-                    cLower.contains("5h") || cLower.contains("five") || cLower.contains("session") || cLower.contains("5시간") -> WindowKind.FIVE_HOUR
-                    else -> continue
-                }
-                addOrReplace(currentGroup, kind, pct, resetMs)
-            }
-        }
-
-        if (windows.isEmpty()) return null
-        return ProviderQuota(
-            provider = ProviderId.ANTIGRAVITY,
-            status = ProviderStatus.OK,
-            planLabel = "수동/붙여넣기",
-            sourceUsed = "manual",
-            windows = windows,
-            updatedAtEpochMs = nowEpochMs,
-            limitReached = windows.any { it.clampedUsedPercent >= 100.0 }
-        )
-    }
-
-    /**
-     * Parses rendered innerText from https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models
-     * Example text:
-     *   Plan
-     *   Your plan: Google AI Pro
-     *   Gemini Models
-     *   Weekly Limit Remaining
-     *   You have used some of your weekly limit, it will fully refresh in 5 days, 8 hours.
-     *   73%
-     *   Five Hour Limit Remaining
-     *   You have used some of your 5-hour limit, it will fully refresh in 2 hours, 47 minutes.
-     *   79%
-     *   Claude and GPT models
-     *   Weekly Limit Remaining
-     *   100%
-     *   Five Hour Limit Remaining
-     *   100%
-     */
-    fun parseAntigravityWebPageText(
-        pageText: String,
-        nowEpochMs: Long = System.currentTimeMillis()
-    ): ProviderQuota? {
-        if (pageText.isBlank()) return null
-
-        val lines = pageText.lines().map { it.trim() }.filter { it.isNotBlank() }
-        var planLabel: String? = null
-        var currentGroup: String? = null
-        var pendingKind: WindowKind? = null
-        var pendingResetMs: Long? = null
-        var pendingResetText: String? = null
-
-        val windows = mutableListOf<QuotaWindow>()
-        val pctRegex = Regex("""(\d+(?:\.\d+)?)\s*%""")
-        val planRegex = Regex("""(?:Your plan|내 플랜|현재 플랜)\s*[:：]\s*(.+)""", RegexOption.IGNORE_CASE)
-        val refreshRegex = Regex(
-            """(?:refresh\s+in|resets?\s+in|초기화|리셋)\s*[:：]?\s*([^\.\n]+)""",
-            RegexOption.IGNORE_CASE
-        )
-
-        fun commitWindow(group: String, kind: WindowKind, remainingPct: Double, resetMs: Long?, resetText: String?) {
-            val clampedRem = remainingPct.coerceIn(0.0, 100.0)
-            val used = (100.0 - clampedRem).coerceIn(0.0, 100.0)
             val id = "${group.lowercase().replace("/", "_")}_${if (kind == WindowKind.FIVE_HOUR) "5h" else "weekly"}"
             val label = "$group ${if (kind == WindowKind.FIVE_HOUR) "5h" else "주간"}"
             windows.removeAll { it.id == id }
@@ -633,6 +551,99 @@ object QuotaParsers {
 
         for (line in lines) {
             val lower = line.lowercase()
+            if (lower.contains("claude") || lower.contains("gpt") || lower.contains("클로드")) {
+                currentGroup = "Claude/GPT"
+            } else if (lower.contains("gemini") || lower.contains("제미나이")) {
+                currentGroup = "Gemini"
+            }
+
+            // Split inline comma-separated clauses like "Weekly 99.7% (resets in 104h 26m), Five Hour 100%"
+            val clauses = line.split(",", "|", "·")
+            for (clause in clauses) {
+                val cLower = clause.lowercase()
+                val pctMatch = pctRegex.find(clause) ?: continue
+                val pct = pctMatch.groupValues[1].toDoubleOrNull() ?: continue
+                val kind = when {
+                    cLower.contains("week") || cLower.contains("7d") || cLower.contains("주간") || cLower.contains("7일") -> WindowKind.WEEKLY
+                    cLower.contains("5h") || cLower.contains("five") || cLower.contains("session") || cLower.contains("5시간") -> WindowKind.FIVE_HOUR
+                    else -> continue
+                }
+                val (resetMs, resetTxt) = extractResetTimeFromLine(clause, nowEpochMs)
+                addOrReplace(currentGroup, kind, pct, resetMs, resetTxt)
+            }
+        }
+
+        if (windows.isEmpty()) return null
+        return ProviderQuota(
+            provider = ProviderId.ANTIGRAVITY,
+            status = ProviderStatus.OK,
+            planLabel = "수동 입력",
+            sourceUsed = "manual",
+            windows = windows,
+            updatedAtEpochMs = nowEpochMs,
+            limitReached = windows.any { it.clampedUsedPercent >= 100.0 }
+        )
+    }
+
+    /**
+     * Parses rendered innerText from https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models
+     * Supports both English and Korean UI, reset prose appearing either BEFORE or AFTER the percentage,
+     * relative durations ("in 5 days, 8 hours", "2시간 47분 후 초기화"), and absolute date/clock times.
+     */
+    fun parseAntigravityWebPageText(
+        pageText: String,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): ProviderQuota? {
+        if (pageText.isBlank()) return null
+
+        val lines = pageText.lines().map { it.trim() }.filter { it.isNotBlank() }
+        var planLabel: String? = null
+        var currentGroup: String? = null
+        var pendingKind: WindowKind? = null
+        var pendingResetMs: Long? = null
+        var pendingResetText: String? = null
+        var lastCommittedId: String? = null
+
+        val windows = mutableListOf<QuotaWindow>()
+        val pctRegex = Regex("""(\d+(?:\.\d+)?)\s*%""")
+        val planRegex = Regex("""(?:Your plan|내 플랜|현재 플랜|요금제)\s*[:：]\s*(.+)""", RegexOption.IGNORE_CASE)
+
+        fun commitWindow(group: String, kind: WindowKind, remainingPct: Double, resetMs: Long?, resetText: String?): String {
+            val clampedRem = remainingPct.coerceIn(0.0, 100.0)
+            val used = (100.0 - clampedRem).coerceIn(0.0, 100.0)
+            val id = "${group.lowercase().replace("/", "_")}_${if (kind == WindowKind.FIVE_HOUR) "5h" else "weekly"}"
+            val label = "$group ${if (kind == WindowKind.FIVE_HOUR) "5h" else "주간"}"
+            val existing = windows.firstOrNull { it.id == id }
+            windows.removeAll { it.id == id }
+            windows.add(
+                QuotaWindow(
+                    id = id,
+                    label = label,
+                    group = group,
+                    kind = kind,
+                    usedPercent = used,
+                    resetsAtEpochMs = resetMs ?: existing?.resetsAtEpochMs,
+                    resetText = resetText ?: existing?.resetText
+                )
+            )
+            return id
+        }
+
+        fun attachResetToLastCommitted(resetMs: Long?, resetText: String?) {
+            val targetId = lastCommittedId ?: return
+            if (resetMs == null && resetText.isNullOrBlank()) return
+            val idx = windows.indexOfFirst { it.id == targetId }
+            if (idx >= 0 && windows[idx].resetsAtEpochMs == null) {
+                windows[idx] = windows[idx].copy(
+                    resetsAtEpochMs = resetMs ?: windows[idx].resetsAtEpochMs,
+                    resetText = resetText ?: windows[idx].resetText
+                )
+            }
+        }
+
+        for (line in lines) {
+            val lower = line.lowercase()
 
             // Plan line
             val planMatch = planRegex.find(line)
@@ -641,65 +652,96 @@ object QuotaParsers {
                 continue
             }
 
-            // Group headers
-            if (lower.startsWith("gemini model") || lower == "gemini" || lower.startsWith("gemini group")) {
-                currentGroup = "Gemini"
-                pendingKind = null
-                pendingResetMs = null
-                pendingResetText = null
-                continue
-            }
-            if ((lower.contains("claude") && lower.contains("gpt")) ||
-                lower.startsWith("claude and gpt") ||
-                lower.startsWith("claude/gpt") ||
-                lower.startsWith("claude + gpt")
-            ) {
+            // Group headers (EN & KO)
+            val isClaudeGptHeader =
+                (lower.contains("claude") && lower.contains("gpt")) ||
+                    lower.startsWith("claude and gpt") ||
+                    lower.startsWith("claude/gpt") ||
+                    lower.startsWith("claude + gpt") ||
+                    lower.startsWith("claude 및 gpt") ||
+                    lower.startsWith("claude와 gpt") ||
+                    (lower.contains("클로드") && lower.contains("gpt"))
+            if (isClaudeGptHeader && !pctRegex.containsMatchIn(line)) {
                 currentGroup = "Claude/GPT"
                 pendingKind = null
                 pendingResetMs = null
                 pendingResetText = null
+                lastCommittedId = null
+                continue
+            }
+
+            val isGeminiHeader =
+                (lower.startsWith("gemini model") ||
+                    lower == "gemini" ||
+                    lower.startsWith("gemini group") ||
+                    lower.startsWith("gemini 모델") ||
+                    lower.startsWith("제미나이")) &&
+                    !lower.contains("claude") && !lower.contains("gpt")
+            if (isGeminiHeader && !pctRegex.containsMatchIn(line)) {
+                currentGroup = "Gemini"
+                pendingKind = null
+                pendingResetMs = null
+                pendingResetText = null
+                lastCommittedId = null
                 continue
             }
 
             if (currentGroup == null) continue
 
-            // Window heading lines
-            val isWeeklyHeading = lower.contains("weekly limit") || lower.contains("주간 한도")
-            val isFiveHourHeading = lower.contains("five hour limit") || lower.contains("5-hour limit") || lower.contains("5시간 한도")
+            // Window heading lines (EN & KO) — never treat full usage/refresh prose sentences as headings!
+            val isProseSentence = lower.contains("you have used") ||
+                lower.contains("will fully refresh") ||
+                lower.contains("refresh") ||
+                lower.contains("reset") ||
+                lower.contains("초기화") ||
+                lower.contains("새로고침") ||
+                lower.contains("일부를 사용") ||
+                lower.contains("사용했") ||
+                line.length > 48
+            val isWeeklyHeading = !isProseSentence && (
+                lower.contains("weekly limit") ||
+                    lower.contains("weekly quota") ||
+                    lower.contains("7-day limit") ||
+                    lower.contains("7 day limit") ||
+                    lower.contains("주간 한도") ||
+                    lower.contains("주간 남은 한도") ||
+                    lower.contains("남은 주간 한도") ||
+                    lower.contains("7일 한도")
+                )
+            val isFiveHourHeading = !isProseSentence && (
+                lower.contains("five hour limit") ||
+                    lower.contains("five-hour limit") ||
+                    lower.contains("5-hour limit") ||
+                    lower.contains("5 hour limit") ||
+                    lower.contains("5시간 한도") ||
+                    lower.contains("5시간 남은 한도") ||
+                    lower.contains("남은 5시간 한도")
+                )
 
             if (isWeeklyHeading || isFiveHourHeading) {
                 pendingKind = if (isWeeklyHeading) WindowKind.WEEKLY else WindowKind.FIVE_HOUR
                 pendingResetMs = null
                 pendingResetText = null
-                // Check if percentage is on the very same line
+                lastCommittedId = null
+                // Check if percentage (and possibly reset time) is on the very same line
                 pctRegex.find(line)?.let { m ->
                     val pct = m.groupValues[1].toDoubleOrNull()
                     if (pct != null) {
-                        val resetIn = refreshRegex.find(line)?.groupValues?.getOrNull(1)
-                        val rMs = parseDurationToMs(resetIn)?.let { nowEpochMs + it }
-                        commitWindow(currentGroup, pendingKind!!, pct, rMs, resetIn?.trim())
+                        val (rMs, rTxt) = extractResetTimeFromLine(line, nowEpochMs, zoneId)
+                        lastCommittedId = commitWindow(currentGroup, pendingKind!!, pct, rMs, rTxt)
                         pendingKind = null
                     }
                 }
                 continue
             }
 
+            // Extract reset time whether it appears BEFORE '%' (pendingKind != null) OR AFTER '%' (lastCommittedId != null)
             if (pendingKind != null) {
-                // Capture refresh duration prose (may wrap across lines, e.g. "will fully refresh in 5 days, 8 hours.")
-                refreshRegex.find(line)?.let { m ->
-                    val durText = m.groupValues[1].trim()
-                    val durMs = parseDurationToMs(durText)
-                    if (durMs != null) {
-                        pendingResetMs = nowEpochMs + durMs
-                        pendingResetText = durText
-                    }
-                }
-                // Also handle lines containing duration even if "refresh in" was on the previous line
                 if (pendingResetMs == null) {
-                    val durMs = parseDurationToMs(line)
-                    if (durMs != null && (lower.contains("day") || lower.contains("hour") || lower.contains("min") || lower.contains("시간") || lower.contains("분") || lower.contains("일"))) {
-                        pendingResetMs = nowEpochMs + durMs
-                        pendingResetText = line.trim().trimEnd('.')
+                    val (rMs, rTxt) = extractResetTimeFromLine(line, nowEpochMs, zoneId)
+                    if (rMs != null || !rTxt.isNullOrBlank()) {
+                        pendingResetMs = rMs
+                        pendingResetText = rTxt
                     }
                 }
 
@@ -707,11 +749,17 @@ object QuotaParsers {
                 pctRegex.find(line)?.let { m ->
                     val pct = m.groupValues[1].toDoubleOrNull()
                     if (pct != null) {
-                        commitWindow(currentGroup, pendingKind!!, pct, pendingResetMs, pendingResetText)
+                        lastCommittedId = commitWindow(currentGroup, pendingKind!!, pct, pendingResetMs, pendingResetText)
                         pendingKind = null
                         pendingResetMs = null
                         pendingResetText = null
                     }
+                }
+            } else if (lastCommittedId != null) {
+                // Handle layouts where percentage is rendered BEFORE the reset description line
+                val (rMs, rTxt) = extractResetTimeFromLine(line, nowEpochMs, zoneId)
+                if (rMs != null || !rTxt.isNullOrBlank()) {
+                    attachResetToLastCommitted(rMs, rTxt)
                 }
             }
         }
@@ -720,7 +768,7 @@ object QuotaParsers {
         return ProviderQuota(
             provider = ProviderId.ANTIGRAVITY,
             status = ProviderStatus.OK,
-            planLabel = planLabel ?: "Antigravity Web",
+            planLabel = planLabel ?: "Antigravity",
             sourceUsed = "agy-web",
             windows = windows,
             updatedAtEpochMs = nowEpochMs,
@@ -728,37 +776,289 @@ object QuotaParsers {
         )
     }
 
+    /**
+     * Extracts reset timestamp and short label from a single prose line (English or Korean).
+     * Strips window-name tokens like "5-hour limit" / "5시간 한도" first so they never trigger false matches.
+     */
+    fun extractResetTimeFromLine(
+        line: String,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Pair<Long?, String?> {
+        if (line.isBlank()) return null to null
+
+        // Strip window title phrases so "5-hour limit" / "5시간 한도" / "7일 한도" are not mistaken for reset durations
+        val sanitized = line
+            .replace(Regex("""(?:5|five)[\s-]*hours?\s*(?:limit|quota|window)""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""7[\s-]*days?\s*(?:limit|quota|window)""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""5\s*시간\s*(?:한도|세션|남은\s*한도)"""), " ")
+            .replace(Regex("""7\s*일\s*(?:한도|남은\s*한도)"""), " ")
+            .trim()
+        if (sanitized.isBlank()) return null to null
+
+        val lower = sanitized.lowercase()
+
+        // 1) "less than a minute" / "1분 미만" / "곧 초기화"
+        if (lower.contains("less than a min") ||
+            lower.contains("less than 1 min") ||
+            lower.contains("under a min") ||
+            lower.contains("1분 미만") ||
+            lower.contains("잠시 후") ||
+            lower.contains("곧 초기화") ||
+            lower.contains("곧 리셋")
+        ) {
+            return (nowEpochMs + 60_000L) to "곧 초기화"
+        }
+
+        // 2) Explicit "refresh(es)/reset(s) in <duration>" clause
+        val afterCueRegex = Regex(
+            """(?:refresh(?:es)?\s+in|resets?\s+in|초기화\s*까지|리셋\s*까지|초기화\s*[:：]|리셋\s*[:：])\s*([^\.\n\)]+)""",
+            RegexOption.IGNORE_CASE
+        )
+        afterCueRegex.find(sanitized)?.let { m ->
+            val chunk = m.groupValues[1].trim()
+            parseDurationToMs(chunk)?.let { durMs ->
+                return (nowEpochMs + durMs) to chunk
+            }
+            parseAbsoluteResetToEpochMs(chunk, nowEpochMs, zoneId)?.let { absMs ->
+                return absMs to chunk
+            }
+        }
+
+        // 3) Absolute date / clock time BEFORE relative duration so "12월 4일" isn't mistaken for "4일" duration
+        val hasCalendarOrClock = Regex("""\d{1,2}\s*월\s*\d{1,2}\s*일""").containsMatchIn(sanitized) ||
+            Regex("""\b(?:[01]?\d|2[0-3]):[0-5]\d\b""").containsMatchIn(sanitized) ||
+            Regex("""\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b""", RegexOption.IGNORE_CASE).containsMatchIn(sanitized) ||
+            lower.contains("오전") ||
+            lower.contains("오후") ||
+            lower.contains("오늘") ||
+            lower.contains("내일") ||
+            lower.contains("today") ||
+            lower.contains("tomorrow")
+        val hasAbsoluteHint = hasCalendarOrClock && (
+            lower.contains("refresh") ||
+                lower.contains("reset") ||
+                lower.contains("초기화") ||
+                lower.contains("새로고침") ||
+                lower.contains("리셋") ||
+                lower.contains("at ") ||
+                lower.contains("on ") ||
+                lower.contains("오전") ||
+                lower.contains("오후") ||
+                lower.contains("오늘") ||
+                lower.contains("내일") ||
+                lower.contains("월")
+            )
+        if (hasAbsoluteHint) {
+            parseAbsoluteResetToEpochMs(sanitized, nowEpochMs, zoneId)?.let { absMs ->
+                return absMs to sanitized.trimEnd('.')
+            }
+        }
+
+        // 4) Relative duration (EN/KO: "5 days, 8 hours", "2시간 47분 후 초기화", "in 45m", etc.)
+        val hasDurationHint = lower.contains("refresh") ||
+            lower.contains("reset") ||
+            lower.contains("초기화") ||
+            lower.contains("새로고침") ||
+            lower.contains("리셋") ||
+            lower.contains("후") ||
+            lower.contains("뒤") ||
+            lower.contains("남음") ||
+            lower.contains(" in ") ||
+            lower.startsWith("in ") ||
+            Regex("""\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|d\b|h\b|m\b|일|시간|분)""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(sanitized)
+
+        if (hasDurationHint) {
+            parseDurationToMs(sanitized)?.let { durMs ->
+                return (nowEpochMs + durMs) to sanitized.trimEnd('.')
+            }
+        }
+
+        // 5) Fallback absolute date/time without explicit clock (e.g., "Refreshes on Dec 4")
+        if (lower.contains("refresh") || lower.contains("reset") || lower.contains("초기화") || lower.contains("새로고침") || lower.contains("리셋")) {
+            parseAbsoluteResetToEpochMs(sanitized, nowEpochMs, zoneId)?.let { absMs ->
+                return absMs to sanitized.trimEnd('.')
+            }
+        }
+
+        return null to null
+    }
+
+    /**
+     * Parses absolute date/time strings such as:
+     * - "Dec 4, 3:00 PM" / "Dec 4 at 15:30" / "4 Dec, 3:00 PM"
+     * - "12월 4일 오후 3:00" / "2026. 12. 4. 15:00" / "12/4 15:00"
+     * - "tomorrow at 2:30 AM" / "내일 오전 2:30" / "at 5:30 PM" / "오후 5:30"
+     */
+    fun parseAbsoluteResetToEpochMs(
+        raw: String?,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Long? {
+        if (raw.isNullOrBlank()) return null
+        val text = raw.trim()
+        val nowZdt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowEpochMs), zoneId)
+
+        // Extract clock time (HH:mm with optional AM/PM or 오전/오후)
+        val clockTime = parseClockTime(text)
+
+        // 1) Korean "M월 D일"
+        Regex("""(\d{1,2})\s*월\s*(\d{1,2})\s*일""").find(text)?.let { m ->
+            val month = m.groupValues[1].toIntOrNull()
+            val day = m.groupValues[2].toIntOrNull()
+            if (month in 1..12 && day in 1..31) {
+                return resolveMonthDayTime(nowZdt, month!!, day!!, clockTime ?: LocalTime.MIDNIGHT)
+            }
+        }
+
+        // 2) English Month + Day ("Dec 4" / "December 4") or Day + Month ("4 Dec")
+        val months = mapOf(
+            "jan" to 1, "january" to 1,
+            "feb" to 2, "february" to 2,
+            "mar" to 3, "march" to 3,
+            "apr" to 4, "april" to 4,
+            "may" to 5,
+            "jun" to 6, "june" to 6,
+            "jul" to 7, "july" to 7,
+            "aug" to 8, "august" to 8,
+            "sep" to 9, "sept" to 9, "september" to 9,
+            "oct" to 10, "october" to 10,
+            "nov" to 11, "november" to 11,
+            "dec" to 12, "december" to 12
+        )
+        val monthPattern = months.keys.sortedByDescending { it.length }.joinToString("|")
+        Regex("""\b($monthPattern)\.?\s+(\d{1,2})\b""", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            val month = months[m.groupValues[1].lowercase()]
+            val day = m.groupValues[2].toIntOrNull()
+            if (month != null && day in 1..31) {
+                return resolveMonthDayTime(nowZdt, month, day!!, clockTime ?: LocalTime.MIDNIGHT)
+            }
+        }
+        Regex("""\b(\d{1,2})\s+($monthPattern)\.?\b""", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            val day = m.groupValues[1].toIntOrNull()
+            val month = months[m.groupValues[2].lowercase()]
+            if (month != null && day in 1..31) {
+                return resolveMonthDayTime(nowZdt, month, day!!, clockTime ?: LocalTime.MIDNIGHT)
+            }
+        }
+
+        // 3) Numeric "YYYY. M. D" or "M/D" with clock time
+        Regex("""(?:(\d{4})\s*[./-]\s*)?(\d{1,2})\s*[./-]\s*(\d{1,2})""").find(text)?.let { m ->
+            val year = m.groupValues[1].toIntOrNull()
+            val month = m.groupValues[2].toIntOrNull()
+            val day = m.groupValues[3].toIntOrNull()
+            if (month in 1..12 && day in 1..31 && (year != null || clockTime != null)) {
+                return if (year != null) {
+                    runCatching {
+                        ZonedDateTime.of(LocalDate.of(year, month!!, day!!), clockTime ?: LocalTime.MIDNIGHT, zoneId)
+                            .toInstant().toEpochMilli()
+                    }.getOrNull()
+                } else {
+                    resolveMonthDayTime(nowZdt, month!!, day!!, clockTime ?: LocalTime.MIDNIGHT)
+                }
+            }
+        }
+
+        // 4) Clock time only (with optional today/tomorrow/오늘/내일)
+        if (clockTime != null) {
+            val lower = text.lowercase()
+            val baseDate = when {
+                lower.contains("tomorrow") || lower.contains("내일") -> nowZdt.toLocalDate().plusDays(1)
+                lower.contains("today") || lower.contains("오늘") -> nowZdt.toLocalDate()
+                else -> {
+                    val candidateToday = ZonedDateTime.of(nowZdt.toLocalDate(), clockTime, zoneId)
+                    if (candidateToday.toInstant().toEpochMilli() > nowEpochMs) {
+                        nowZdt.toLocalDate()
+                    } else {
+                        nowZdt.toLocalDate().plusDays(1)
+                    }
+                }
+            }
+            return ZonedDateTime.of(baseDate, clockTime, zoneId).toInstant().toEpochMilli()
+        }
+
+        return null
+    }
+
+    private fun parseClockTime(text: String): LocalTime? {
+        // Korean "오전/오후 H:mm" or "오전/오후 H시 M분"
+        Regex("""(오전|오후)\s*(\d{1,2})\s*(?::|시)\s*(\d{1,2})?""").find(text)?.let { m ->
+            val isPm = m.groupValues[1] == "오후"
+            var hour = m.groupValues[2].toIntOrNull() ?: return@let
+            val minute = m.groupValues[3].toIntOrNull() ?: 0
+            if (hour in 1..12 && minute in 0..59) {
+                hour = when {
+                    isPm && hour < 12 -> hour + 12
+                    !isPm && hour == 12 -> 0
+                    else -> hour
+                }
+                return LocalTime.of(hour, minute)
+            }
+        }
+        // English "H:mm AM/PM" or "H AM/PM"
+        Regex("""\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b""", RegexOption.IGNORE_CASE).find(text)?.let { m ->
+            var hour = m.groupValues[1].toIntOrNull() ?: return@let
+            val minute = m.groupValues[2].toIntOrNull() ?: 0
+            val isPm = m.groupValues[3].equals("pm", ignoreCase = true)
+            if (hour in 1..12 && minute in 0..59) {
+                hour = when {
+                    isPm && hour < 12 -> hour + 12
+                    !isPm && hour == 12 -> 0
+                    else -> hour
+                }
+                return LocalTime.of(hour, minute)
+            }
+        }
+        // 24-hour "HH:mm"
+        Regex("""\b([01]?\d|2[0-3]):([0-5]\d)\b""").find(text)?.let { m ->
+            val hour = m.groupValues[1].toIntOrNull() ?: return@let
+            val minute = m.groupValues[2].toIntOrNull() ?: return@let
+            return LocalTime.of(hour, minute)
+        }
+        return null
+    }
+
+    private fun resolveMonthDayTime(nowZdt: ZonedDateTime, month: Int, day: Int, time: LocalTime): Long? {
+        val candidateThisYear = runCatching {
+            ZonedDateTime.of(LocalDateTime.of(LocalDate.of(nowZdt.year, month, day), time), nowZdt.zone)
+        }.getOrNull() ?: return null
+        val adjusted = if (candidateThisYear.isBefore(nowZdt.minusHours(12))) {
+            runCatching {
+                ZonedDateTime.of(LocalDateTime.of(LocalDate.of(nowZdt.year + 1, month, day), time), nowZdt.zone)
+            }.getOrDefault(candidateThisYear)
+        } else {
+            candidateThisYear
+        }
+        return adjusted.toInstant().toEpochMilli()
+    }
+
     fun parseDurationToMs(raw: String?): Long? {
         if (raw.isNullOrBlank()) return null
         var totalMs = 0L
         var matched = false
-        Regex("""(\d+)\s*(?:days?|d|일)\b""", RegexOption.IGNORE_CASE).find(raw)?.let {
+
+        val dayMatch = Regex("""(\d+)\s*(?:days?|d\b)""", RegexOption.IGNORE_CASE).find(raw)
+            ?: Regex("""(\d+)\s*일""").find(raw)
+        dayMatch?.let {
             totalMs += it.groupValues[1].toLong() * 86_400_000L
             matched = true
         }
-        Regex("""(\d+)\s*(?:hours?|hrs?|h|시간)\b""", RegexOption.IGNORE_CASE).find(raw)?.let {
+
+        val hourMatch = Regex("""(\d+)\s*(?:hours?|hrs?|h\b)""", RegexOption.IGNORE_CASE).find(raw)
+            ?: Regex("""(\d+)\s*시간""").find(raw)
+        hourMatch?.let {
             totalMs += it.groupValues[1].toLong() * 3_600_000L
             matched = true
         }
-        Regex("""(\d+)\s*(?:minutes?|mins?|m|분)\b""", RegexOption.IGNORE_CASE).find(raw)?.let {
+
+        val minMatch = Regex("""(\d+)\s*(?:minutes?|mins?|m\b)""", RegexOption.IGNORE_CASE).find(raw)
+            ?: Regex("""(\d+)\s*분""").find(raw)
+        minMatch?.let {
             totalMs += it.groupValues[1].toLong() * 60_000L
             matched = true
         }
-        // Korean units don't use ASCII word boundaries consistently, fallback check without \b
-        if (!matched) {
-            Regex("""(\d+)\s*일""").find(raw)?.let {
-                totalMs += it.groupValues[1].toLong() * 86_400_000L
-                matched = true
-            }
-            Regex("""(\d+)\s*시간""").find(raw)?.let {
-                totalMs += it.groupValues[1].toLong() * 3_600_000L
-                matched = true
-            }
-            Regex("""(\d+)\s*분""").find(raw)?.let {
-                totalMs += it.groupValues[1].toLong() * 60_000L
-                matched = true
-            }
-        }
+
         return if (matched && totalMs > 0L) totalMs else null
     }
 

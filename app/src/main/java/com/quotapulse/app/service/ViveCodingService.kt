@@ -317,7 +317,7 @@ class ViveCodingService : Service() {
             w?.displayPercent(mode)?.roundToInt()?.toString() ?: "--"
 
         fun fmtLine(name: String, w5: com.quotapulse.app.data.model.QuotaWindow?, w7: com.quotapulse.app.data.model.QuotaWindow?): String {
-            val reset = w5?.let { TimeFormatter.formatResetShort(it.resetsAtEpochMs, now) }.orEmpty()
+            val reset = w5?.let { TimeFormatter.formatWindowReset(it, now) }.orEmpty()
             val wk = w7?.let { getString(R.string.unit_weekly, it.displayPercent(mode).roundToInt()) }.orEmpty()
             return listOf("$name ${fmtNum(w5)}", reset, wk).filter { it.isNotBlank() }.joinToString(" · ")
         }

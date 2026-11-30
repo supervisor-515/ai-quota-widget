@@ -195,7 +195,7 @@ private fun Hero(entries: List<QuotaEntry>, snapshot: QuotaSnapshot, settings: A
             size = 112.sp,
             color = numberColor(w, settings)
         )
-        val reset = w?.let { TimeFormatter.formatResetShort(it.resetsAtEpochMs, nowMs) }.orEmpty()
+        val reset = w?.let { TimeFormatter.formatWindowReset(it, nowMs) }.orEmpty()
         val sync = if (snapshot.lastSyncedEpochMs > 0L) {
             stringResource(R.string.home_sync, TimeFormatter.formatClockTime(snapshot.lastSyncedEpochMs))
         } else {
@@ -244,7 +244,7 @@ private fun EntryRow(
                 marker = pace?.markerFraction(settings.displayMetricMode)
             )
             Row {
-                val r5 = entry.w5h?.let { TimeFormatter.formatResetShort(it.resetsAtEpochMs, nowMs) }.orEmpty()
+                val r5 = entry.w5h?.let { TimeFormatter.formatWindowReset(it, nowMs) }.orEmpty()
                 val eta = pace?.estimatedDepletionMs?.let { stringResource(R.string.home_eta, shortDuration(it)) }
                 Mono("${stringResource(R.string.unit_5h)} $r5".trim(), color = FgMuted, size = 10.sp)
                 if (eta != null) {
@@ -253,7 +253,7 @@ private fun EntryRow(
                 }
                 Spacer(Modifier.weight(1f))
                 entry.w7d?.let { w ->
-                    val r7 = TimeFormatter.formatResetShort(w.resetsAtEpochMs, nowMs)
+                    val r7 = TimeFormatter.formatWindowReset(w, nowMs)
                     Mono("${stringResource(R.string.unit_weekly, w.shown(settings))} $r7".trim(), color = FgMuted, size = 10.sp)
                 }
             }

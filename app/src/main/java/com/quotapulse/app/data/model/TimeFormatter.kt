@@ -69,6 +69,16 @@ object TimeFormatter {
         }
     }
 
+    /**
+     * Reset label for a window: exact countdown when the reset time is known,
+     * otherwise the provider's own reset text (Antigravity often only gives "resets in 3h 20m").
+     */
+    fun formatWindowReset(window: QuotaWindow, nowEpochMs: Long = System.currentTimeMillis()): String {
+        if (window.resetsAtEpochMs != null) return formatResetShort(window.resetsAtEpochMs, nowEpochMs)
+        val text = window.resetText?.trim().orEmpty()
+        return if (text.isNotEmpty()) "↻ $text" else ""
+    }
+
     /** Elapsed time since last sync: "12M AGO" / "3H AGO". */
     fun formatAgo(epochMs: Long, nowEpochMs: Long = System.currentTimeMillis()): String {
         if (epochMs <= 0L) return "--"

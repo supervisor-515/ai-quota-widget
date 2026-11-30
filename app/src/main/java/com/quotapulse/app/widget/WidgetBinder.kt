@@ -58,7 +58,7 @@ object WidgetBinder {
     /** "↻ 2H14 · WK 81" */
     fun meta(context: Context, entry: QuotaEntry, settings: AppSettings, nowMs: Long): String =
         listOfNotNull(
-            entry.w5h?.let { TimeFormatter.formatResetShort(it.resetsAtEpochMs, nowMs) }?.takeIf { it.isNotBlank() },
+            entry.w5h?.let { TimeFormatter.formatWindowReset(it, nowMs) }?.takeIf { it.isNotBlank() },
             entry.w7d?.let { context.getString(R.string.unit_weekly, it.shown(settings)) }
         ).joinToString(" · ")
 
