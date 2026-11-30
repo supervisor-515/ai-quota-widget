@@ -262,8 +262,15 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
         }
 
         private fun formatMeta(quota: ProviderQuota): String {
+            val sourceLabel = when (quota.sourceUsed) {
+                "oauth" -> "OAuth"
+                "web-cookie", "agy-web" -> "웹 연동"
+                "manual" -> "수동 입력"
+                "demo" -> "샘플"
+                else -> "연동됨"
+            }
             return when (quota.status) {
-                ProviderStatus.OK -> quota.planLabel ?: quota.sourceUsed ?: "연결됨"
+                ProviderStatus.OK -> quota.planLabel ?: sourceLabel
                 ProviderStatus.STALE -> "캐시 · 재시도 필요"
                 ProviderStatus.UNAUTHENTICATED -> "재로그인 필요"
                 ProviderStatus.ERROR -> "오류"

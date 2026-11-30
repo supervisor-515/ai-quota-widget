@@ -1,7 +1,6 @@
 package com.quotapulse.app.data.network
 
 import android.content.Context
-import com.quotapulse.app.data.model.DataSourceMode
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderQuota
 import com.quotapulse.app.data.model.ProviderStatus
@@ -27,37 +26,22 @@ class QuotaRepository(
         .followRedirects(true)
         .build()
 
-    private val bridgeFetcher = BridgeFetcher(okHttpClient)
     private val codexDirectFetcher = CodexDirectFetcher(okHttpClient, store.secure)
     private val claudeDirectFetcher = ClaudeDirectFetcher(okHttpClient, store.secure)
     private val agyWebScraper = AntigravityWebScraper(context.applicationContext)
     val notificationManager = QuotaNotificationManager(context, store)
-
-    suspend fun testBridgeConnection(baseUrl: String, token: String): BridgeFetchResult =
-        bridgeFetcher.fetch(baseUrl, token)
 
     suspend fun refreshAll(): QuotaSnapshot = withContext(Dispatchers.IO) {
         val settings = store.loadSettings()
         val previous = store.loadSnapshot()
         val now = System.currentTimeMillis()
 
-        val bridgeConfigured = settings.bridgeBaseUrl.isNotBlank()
-        val bridgeToken = store.secure.getSecret(SecurePrefs.KEY_BRIDGE_TOKEN)
-
-        var bridgeResult: BridgeFetchResult? = null
-        if (bridgeConfigured && settings.sourceMode != DataSourceMode.DIRECT_ONLY) {
-            bridgeResult = bridgeFetcher.fetch(settings.bridgeBaseUrl, bridgeToken)
-        }
-
         val nextProviders = mutableMapOf<ProviderId, ProviderQuota>()
 
-        // Resolve Codex, Claude, and Antigravity concurrently
+        // Resolve Codex, Claude, and Antigravity concurrently directly on-device
         val codexDeferred = async {
             resolveProvider(
                 provider = ProviderId.CODEX,
-                mode = settings.sourceMode,
-                bridgeConfigured = bridgeConfigured,
-                bridgeResult = bridgeResult,
                 previous = previous[ProviderId.CODEX],
                 directFetch = { codexDirectFetcher.fetch() },
                 hasDirectCredentials = codexDirectFetcher.hasCredentials()
@@ -67,9 +51,6 @@ class QuotaRepository(
         val claudeDeferred = async {
             resolveProvider(
                 provider = ProviderId.CLAUDE,
-                mode = settings.sourceMode,
-                bridgeConfigured = bridgeConfigured,
-                bridgeResult = bridgeResult,
                 previous = previous[ProviderId.CLAUDE],
                 directFetch = { claudeDirectFetcher.fetch() },
                 hasDirectCredentials = claudeDirectFetcher.hasCredentials()
@@ -77,12 +58,7 @@ class QuotaRepository(
         }
 
         val agyDeferred = async {
-            resolveAntigravity(
-                mode = settings.sourceMode,
-                bridgeConfigured = bridgeConfigured,
-                bridgeResult = bridgeResult,
-                previous = previous[ProviderId.ANTIGRAVITY]
-            )
+            resolveAntigravity(previous = previous[ProviderId.ANTIGRAVITY])
         }
 
         nextProviders[ProviderId.CODEX] = codexDeferred.await()
@@ -91,7 +67,7 @@ class QuotaRepository(
 
         val anyLiveConfigured = nextProviders.values.any { it.status != ProviderStatus.NOT_CONFIGURED }
         val finalSnapshot = if (!anyLiveConfigured && previous.isDemoData) {
-            // Keep demo snapshot intact until the user connects at least one source
+            // Keep demo snapshot intact until the user connects at least one service
             previous
         } else {
             QuotaSnapshot(
@@ -109,31 +85,10 @@ class QuotaRepository(
 
     private suspend fun resolveProvider(
         provider: ProviderId,
-        mode: DataSourceMode,
-        bridgeConfigured: Boolean,
-        bridgeResult: BridgeFetchResult?,
         previous: ProviderQuota,
         directFetch: suspend () -> ProviderQuota,
         hasDirectCredentials: Boolean
     ): ProviderQuota {
-        // 1) Try bridge result first if AUTO or BRIDGE_ONLY
-        val fromBridge = bridgeResult?.takeIf { it.isSuccess }?.providers?.get(provider)
-        if (fromBridge != null && fromBridge.status == ProviderStatus.OK) {
-            return fromBridge
-        }
-
-        // 2) If BRIDGE_ONLY, don't call direct APIs
-        if (mode == DataSourceMode.BRIDGE_ONLY) {
-            val err = when {
-                !bridgeConfigured -> "PC 브릿지 URL을 설정해 주세요"
-                bridgeResult != null && !bridgeResult.isSuccess -> bridgeResult.errorMessage
-                fromBridge?.errorMessage != null -> fromBridge.errorMessage
-                else -> "PC 브릿지에서 ${provider.displayName} 데이터를 찾지 못했습니다"
-            }
-            return preserveStaleOrError(provider, previous, err, bridgeConfigured)
-        }
-
-        // 3) Direct phone fetch (AUTO fallback or DIRECT_ONLY)
         if (hasDirectCredentials) {
             val direct = directFetch()
             if (direct.status == ProviderStatus.OK) {
@@ -142,51 +97,18 @@ class QuotaRepository(
             return preserveStaleOrError(provider, previous, direct.errorMessage, true, direct.status)
         }
 
-        // 4) No direct credentials: surface bridge error if bridge was attempted
-        if (bridgeConfigured && bridgeResult != null && !bridgeResult.isSuccess) {
-            return preserveStaleOrError(provider, previous, bridgeResult.errorMessage, true)
-        }
-
         return ProviderQuota(
             provider = provider,
             status = ProviderStatus.NOT_CONFIGURED,
-            errorMessage = "연동 탭에서 웹 로그인 또는 PC 브릿지를 설정하세요"
+            errorMessage = "연동 탭에서 ${provider.displayName} 계정을 연결해 주세요"
         )
     }
 
-    private suspend fun resolveAntigravity(
-        mode: DataSourceMode,
-        bridgeConfigured: Boolean,
-        bridgeResult: BridgeFetchResult?,
-        previous: ProviderQuota
-    ): ProviderQuota {
+    private suspend fun resolveAntigravity(previous: ProviderQuota): ProviderQuota {
         val now = System.currentTimeMillis()
         val projectedPrev = previous.withAutoResetApplied(now)
 
-        // 1) Bridge result first in AUTO / BRIDGE_ONLY
-        if (mode != DataSourceMode.DIRECT_ONLY) {
-            val fromBridge = bridgeResult?.takeIf { it.isSuccess }?.providers?.get(ProviderId.ANTIGRAVITY)
-            if (fromBridge != null && fromBridge.status == ProviderStatus.OK) {
-                return fromBridge
-            }
-            if (mode == DataSourceMode.BRIDGE_ONLY) {
-                if (!bridgeConfigured) {
-                    return ProviderQuota(
-                        provider = ProviderId.ANTIGRAVITY,
-                        status = ProviderStatus.NOT_CONFIGURED,
-                        errorMessage = "PC 브릿지 URL을 설정해 주세요"
-                    )
-                }
-                return preserveStaleOrError(
-                    ProviderId.ANTIGRAVITY,
-                    projectedPrev,
-                    bridgeResult?.errorMessage ?: "PC 브릿지에서 Antigravity 데이터를 찾지 못했습니다",
-                    true
-                )
-            }
-        }
-
-        // 2) Phone-only direct fetch via official antigravity.google.com/remote web session!
+        // 1) Direct fetch via official antigravity.google.com/remote web session
         val agyWebEnabled = store.secure.hasSecret(SecurePrefs.KEY_AGY_WEB_CONNECTED) || agyWebScraper.hasSessionCookies()
         if (agyWebEnabled) {
             val scraped = agyWebScraper.fetch()
@@ -202,7 +124,7 @@ class QuotaRepository(
             )
         }
 
-        // 3) Keep manual entry if user recorded it
+        // 2) Keep manual entry if user recorded it
         if (projectedPrev.sourceUsed == "manual" && projectedPrev.windows.isNotEmpty()) {
             return projectedPrev.copy(status = ProviderStatus.OK)
         }
@@ -210,7 +132,7 @@ class QuotaRepository(
         return ProviderQuota(
             provider = ProviderId.ANTIGRAVITY,
             status = ProviderStatus.NOT_CONFIGURED,
-            errorMessage = "연동 탭에서 'Antigravity 웹 로그인'으로 PC 없이 바로 연동하세요"
+            errorMessage = "연동 탭에서 Antigravity 계정을 연결해 주세요"
         )
     }
 

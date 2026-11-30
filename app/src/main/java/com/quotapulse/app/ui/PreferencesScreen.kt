@@ -236,8 +236,8 @@ fun PreferencesScreen(
                 }
 
                 ToggleRow(
-                    title = "한도 리셋 완료 알림",
-                    subtitle = "5시간 또는 주간 한도가 100%로 복구되었을 때 푸시 알림을 보냅니다.",
+                    title = "한도 초기화 완료 알림",
+                    subtitle = "5시간 또는 주간 한도가 100%로 초기화되었을 때 푸시 알림을 보냅니다.",
                     checked = settings.notifyOnReset,
                     onCheckedChange = onNotifyResetChange
                 )

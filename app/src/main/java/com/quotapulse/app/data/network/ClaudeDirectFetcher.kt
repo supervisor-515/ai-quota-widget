@@ -96,7 +96,7 @@ class ClaudeDirectFetcher(
                         status = if (res.code == 401 || res.code == 403) ProviderStatus.UNAUTHENTICATED else ProviderStatus.ERROR,
                         sourceUsed = "web-cookie",
                         errorMessage = if (isChallenge) {
-                            "Cloudflare 보안 확인 필요 — Claude 웹 로그인을 다시 열어주세요 (또는 PC 브릿지 사용)"
+                            "Cloudflare 보안 확인이 필요합니다 — 연동 탭에서 Claude 웹 로그인을 다시 열어주세요"
                         } else {
                             "Claude 조직 조회 실패 (HTTP ${res.code})"
                         }
@@ -182,7 +182,7 @@ class ClaudeDirectFetcher(
                 val message = when (res.code) {
                     401 -> "Claude OAuth 토큰 만료(401) — 웹 로그인 전환을 권장합니다"
                     403 -> "Claude OAuth 권한 부족(403) — user:profile 스코프가 필요합니다"
-                    429 -> "Anthropic OAuth 사용량 API 제한(429) — Claude 웹 로그인 또는 PC 브릿지를 권장합니다"
+                    429 -> "Anthropic OAuth API 요청 제한(429) — Claude 웹 로그인 전환을 권장합니다"
                     else -> "Claude OAuth 오류 (HTTP ${res.code})"
                 }
                 ProviderQuota(
