@@ -16,7 +16,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -146,6 +155,8 @@ fun DotNumber(text: String, size: TextUnit, color: Color = Fg, modifier: Modifie
         fontWeight = FontWeight.Black,
         fontSize = size,
         lineHeight = size,
+        maxLines = 1,
+        softWrap = false,
         modifier = modifier
     )
 }
@@ -159,8 +170,28 @@ fun Mono(
     bold: Boolean = false,
     spacing: TextUnit = 1.sp
 ) {
+    // Space Mono has no "↻" glyph; draw it as an inline icon so it matches the text.
+    val hasReset = text.contains('↻')
+    val annotated = buildAnnotatedString {
+        text.split('↻').forEachIndexed { i, part ->
+            if (i > 0) appendInlineContent(RESET_ICON_ID, "↻")
+            append(part)
+        }
+    }
+    val inline = if (hasReset) {
+        mapOf(
+            RESET_ICON_ID to InlineTextContent(
+                Placeholder(size * 1.05f, size, PlaceholderVerticalAlign.TextCenter)
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, tint = color, modifier = Modifier.fillMaxSize())
+            }
+        )
+    } else {
+        emptyMap()
+    }
     Text(
-        text = text,
+        text = annotated,
+        inlineContent = inline,
         color = color,
         fontFamily = MonoFont,
         fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
@@ -171,6 +202,8 @@ fun Mono(
         modifier = modifier
     )
 }
+
+private const val RESET_ICON_ID = "reset"
 
 /** Pill button: filled paper (primary) or hairline outline. */
 @Composable

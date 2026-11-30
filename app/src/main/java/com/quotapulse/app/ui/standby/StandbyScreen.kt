@@ -50,7 +50,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quotapulse.app.R
@@ -68,6 +72,7 @@ import com.quotapulse.app.ui.components.isLow
 import com.quotapulse.app.ui.components.numberColor
 import com.quotapulse.app.ui.components.shown
 import com.quotapulse.app.ui.theme.Alert
+import com.quotapulse.app.ui.theme.DotFont
 import com.quotapulse.app.ui.theme.Fg
 import com.quotapulse.app.ui.theme.FgDim
 import com.quotapulse.app.ui.theme.FgMuted
@@ -136,7 +141,7 @@ fun StandbyScreen(
                 .padding(horizontal = 28.dp, vertical = 18.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                DotNumber(TimeFormatter.formatClockTime(nowMs), 22.sp)
+                Mono(TimeFormatter.formatClockTime(nowMs), size = 20.sp, bold = true, spacing = 1.sp)
                 Spacer(Modifier.width(14.dp))
                 if (viveActive) {
                     Mono(
@@ -202,12 +207,21 @@ private fun Panel(entry: QuotaEntry, settings: AppSettings, nowMs: Long, modifie
     val w5h = entry.w5h
     val low = w5h?.isLow(settings) == true
     val needsLogin = entry.quota.status == ProviderStatus.UNAUTHENTICATED
-    BoxWithConstraints(modifier = modifier.padding(horizontal = 18.dp)) {
-        val numSize = (minOf(maxHeight.value * 0.55f, maxWidth.value * 0.62f)).sp
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
-        ) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier = modifier.padding(horizontal = 22.dp, vertical = 8.dp)) {
+        // One font size for every panel, sized so the widest value ("100") fits the column.
+        val numSize = with(density) {
+            val target = maxHeight.toPx() * 0.42f
+            val probe = measurer.measure(
+                "100",
+                TextStyle(fontFamily = DotFont, fontWeight = FontWeight.Black, fontSize = target.toSp())
+            )
+            val fit = (maxWidth.toPx() * 0.92f) / probe.size.width.coerceAtLeast(1)
+            (target * fit.coerceAtMost(1f)).toSp()
+        }
+        val numBoxHeight = with(density) { numSize.toDp() }
+        Column(modifier = Modifier.fillMaxSize()) {
             Mono(
                 text = if (low || needsLogin) "${entry.label} ●" else entry.label,
                 bold = true,
@@ -215,22 +229,27 @@ private fun Panel(entry: QuotaEntry, settings: AppSettings, nowMs: Long, modifie
                 spacing = 2.sp,
                 color = if (low || needsLogin) Alert else Fg
             )
-            when {
-                needsLogin -> Mono(stringResource(R.string.state_login), color = Alert, size = 16.sp, bold = true)
-                else -> DotNumber(
-                    text = w5h?.shown(settings)?.toString() ?: stringResource(R.string.state_none),
-                    size = numSize,
-                    color = if (w5h == null) Color(0xFF333333) else numberColor(w5h, settings)
-                )
+            Spacer(Modifier.weight(1f))
+            Box(modifier = Modifier.fillMaxWidth().height(numBoxHeight), contentAlignment = Alignment.BottomStart) {
+                if (needsLogin) {
+                    Mono(stringResource(R.string.state_login), color = Alert, size = 18.sp, bold = true)
+                } else {
+                    DotNumber(
+                        text = w5h?.shown(settings)?.toString() ?: stringResource(R.string.state_none),
+                        size = numSize,
+                        color = if (w5h == null) Color(0xFF333333) else numberColor(w5h, settings)
+                    )
+                }
             }
-            entry.w7d?.let { w ->
-                DotBar(progress = w.fillFraction(settings), fill = FgDim, track = TrackDark, pitch = 8.dp)
-            }
+            Spacer(Modifier.height(18.dp))
+            DotBar(progress = w5h?.fillFraction(settings) ?: 0f, fill = if (low) Alert else Fg, track = TrackDark, pitch = 8.dp)
+            Spacer(Modifier.height(12.dp))
             val parts = listOfNotNull(
-                w5h?.let { TimeFormatter.formatResetShort(it.resetsAtEpochMs, nowMs) },
+                w5h?.let { TimeFormatter.formatResetShort(it.resetsAtEpochMs, nowMs) }?.takeIf { it.isNotBlank() },
                 entry.w7d?.let { stringResource(R.string.unit_weekly, it.shown(settings)) }
             )
-            Mono(parts.joinToString(" · "), color = FgMuted, size = 11.sp)
+            Mono(parts.joinToString(" · ").ifBlank { " " }, color = FgMuted, size = 12.sp)
+            Spacer(Modifier.weight(1f))
         }
     }
 }
