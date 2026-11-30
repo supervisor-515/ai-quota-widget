@@ -5,419 +5,135 @@
     android:layout_height="match_parent">
 
     <ImageView
-        android:id="@+id/iv_c3_bg"
+        android:id="@+id/compact3_root_bg"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:contentDescription="@null"
+        android:importantForAccessibility="no"
         android:scaleType="fitXY"
-        android:src="@drawable/widget_card_bg" />
+        android:src="@drawable/widget_bg_light" />
 
     <LinearLayout
-        android:layout_width="match_parent"
+    android:id="@+id/compact3_root_content"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="10dp"
+    android:paddingVertical="8dp">
+
+    <LinearLayout
+        android:id="@+id/col_1"
+        android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:gravity="center_vertical"
-        android:orientation="vertical"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="5dp">
+        android:layout_weight="1"
+        android:gravity="center"
+        android:orientation="vertical">
 
-        <!-- Row 1 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+        <ImageView
+            android:id="@+id/iv_c1_num"
+            android:layout_width="wrap_content"
+            android:layout_height="22dp"
+            android:adjustViewBounds="true"
+            android:importantForAccessibility="no"
+            android:scaleType="fitCenter" />
 
-            <LinearLayout
-                android:id="@+id/box_c3_row1_label"
-                android:layout_width="50dp"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+        <TextView
+            android:id="@+id/tv_c1_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.1"
+            android:singleLine="true"
+            android:textSize="8sp"
+            android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/tv_c3_gpt_dot"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="●"
-                    android:textColor="#10B981"
-                    android:textSize="8.5sp" />
-
-                <TextView
-                    android:id="@+id/tv_c3_gpt_label"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="3dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="GPT"
-                    android:textColor="#10B981"
-                    android:textSize="9.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/box_c3_gpt_metrics"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="horizontal">
-
-                <!-- 5h -->
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="5dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tv_c3_gpt_5h_prefix"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:maxLines="1"
-                            android:text="5h"
-                            android:textColor="#64748B"
-                            android:textSize="7.5sp" />
-
-                        <TextView
-                            android:id="@+id/tv_c3_gpt_5h"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:gravity="end"
-                            android:maxLines="1"
-                            android:text="--%"
-                            android:textColor="#F1F5F9"
-                            android:textSize="9.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <ImageView
-                        android:id="@+id/iv_c3_gpt_5h"
-                        android:layout_width="match_parent"
-                        android:layout_height="3.5dp"
-                        android:layout_marginTop="1.5dp"
-                        android:contentDescription="@null"
-                        android:scaleType="fitXY" />
-                </LinearLayout>
-
-                <!-- 7d -->
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tv_c3_gpt_7d_prefix"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:maxLines="1"
-                            android:text="7d"
-                            android:textColor="#64748B"
-                            android:textSize="7.5sp" />
-
-                        <TextView
-                            android:id="@+id/tv_c3_gpt_7d"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:gravity="end"
-                            android:maxLines="1"
-                            android:text="--%"
-                            android:textColor="#F1F5F9"
-                            android:textSize="9.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <ImageView
-                        android:id="@+id/iv_c3_gpt_7d"
-                        android:layout_width="match_parent"
-                        android:layout_height="3.5dp"
-                        android:layout_marginTop="1.5dp"
-                        android:contentDescription="@null"
-                        android:scaleType="fitXY" />
-                </LinearLayout>
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Row 2 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:id="@+id/box_c3_row2_label"
-                android:layout_width="50dp"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tv_c3_claude_dot"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="●"
-                    android:textColor="#E07A5F"
-                    android:textSize="8.5sp" />
-
-                <TextView
-                    android:id="@+id/tv_c3_claude_label"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="3dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Claude"
-                    android:textColor="#E07A5F"
-                    android:textSize="9.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/box_c3_claude_metrics"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="horizontal">
-
-                <!-- 5h -->
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="5dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tv_c3_claude_5h_prefix"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:maxLines="1"
-                            android:text="5h"
-                            android:textColor="#64748B"
-                            android:textSize="7.5sp" />
-
-                        <TextView
-                            android:id="@+id/tv_c3_claude_5h"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:gravity="end"
-                            android:maxLines="1"
-                            android:text="--%"
-                            android:textColor="#F1F5F9"
-                            android:textSize="9.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <ImageView
-                        android:id="@+id/iv_c3_claude_5h"
-                        android:layout_width="match_parent"
-                        android:layout_height="3.5dp"
-                        android:layout_marginTop="1.5dp"
-                        android:contentDescription="@null"
-                        android:scaleType="fitXY" />
-                </LinearLayout>
-
-                <!-- 7d -->
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tv_c3_claude_7d_prefix"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:maxLines="1"
-                            android:text="7d"
-                            android:textColor="#64748B"
-                            android:textSize="7.5sp" />
-
-                        <TextView
-                            android:id="@+id/tv_c3_claude_7d"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:gravity="end"
-                            android:maxLines="1"
-                            android:text="--%"
-                            android:textColor="#F1F5F9"
-                            android:textSize="9.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <ImageView
-                        android:id="@+id/iv_c3_claude_7d"
-                        android:layout_width="match_parent"
-                        android:layout_height="3.5dp"
-                        android:layout_marginTop="1.5dp"
-                        android:contentDescription="@null"
-                        android:scaleType="fitXY" />
-                </LinearLayout>
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Row 3 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:id="@+id/box_c3_row3_label"
-                android:layout_width="50dp"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tv_c3_gemini_dot"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="●"
-                    android:textColor="#38BDF8"
-                    android:textSize="8.5sp" />
-
-                <TextView
-                    android:id="@+id/tv_c3_gemini_label"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="3dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Gemini"
-                    android:textColor="#38BDF8"
-                    android:textSize="9.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/box_c3_gemini_metrics"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="horizontal">
-
-                <!-- 5h -->
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="5dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tv_c3_gemini_5h_prefix"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:maxLines="1"
-                            android:text="5h"
-                            android:textColor="#64748B"
-                            android:textSize="7.5sp" />
-
-                        <TextView
-                            android:id="@+id/tv_c3_gemini_5h"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:gravity="end"
-                            android:maxLines="1"
-                            android:text="--%"
-                            android:textColor="#F1F5F9"
-                            android:textSize="9.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <ImageView
-                        android:id="@+id/iv_c3_gemini_5h"
-                        android:layout_width="match_parent"
-                        android:layout_height="3.5dp"
-                        android:layout_marginTop="1.5dp"
-                        android:contentDescription="@null"
-                        android:scaleType="fitXY" />
-                </LinearLayout>
-
-                <!-- 7d -->
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tv_c3_gemini_7d_prefix"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:maxLines="1"
-                            android:text="7d"
-                            android:textColor="#64748B"
-                            android:textSize="7.5sp" />
-
-                        <TextView
-                            android:id="@+id/tv_c3_gemini_7d"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:gravity="end"
-                            android:maxLines="1"
-                            android:text="--%"
-                            android:textColor="#F1F5F9"
-                            android:textSize="9.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <ImageView
-                        android:id="@+id/iv_c3_gemini_7d"
-                        android:layout_width="match_parent"
-                        android:layout_height="3.5dp"
-                        android:layout_marginTop="1.5dp"
-                        android:contentDescription="@null"
-                        android:scaleType="fitXY" />
-                </LinearLayout>
-            </LinearLayout>
-        </LinearLayout>
-
+        <TextView
+            android:id="@+id/tv_c1_reset"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:fontFamily="monospace"
+            android:singleLine="true"
+            android:textSize="7sp"
+            android:visibility="gone" />
     </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/col_2"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <ImageView
+            android:id="@+id/iv_c2_num"
+            android:layout_width="wrap_content"
+            android:layout_height="22dp"
+            android:adjustViewBounds="true"
+            android:importantForAccessibility="no"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/tv_c2_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.1"
+            android:singleLine="true"
+            android:textSize="8sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_c2_reset"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:fontFamily="monospace"
+            android:singleLine="true"
+            android:textSize="7sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/col_3"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <ImageView
+            android:id="@+id/iv_c3_num"
+            android:layout_width="wrap_content"
+            android:layout_height="22dp"
+            android:adjustViewBounds="true"
+            android:importantForAccessibility="no"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/tv_c3_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.1"
+            android:singleLine="true"
+            android:textSize="8sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_c3_reset"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:fontFamily="monospace"
+            android:singleLine="true"
+            android:textSize="7sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+</LinearLayout>
 </FrameLayout>

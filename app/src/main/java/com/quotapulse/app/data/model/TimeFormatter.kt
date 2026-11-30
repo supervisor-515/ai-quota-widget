@@ -55,6 +55,33 @@ object TimeFormatter {
         return fmt.format(Date(epochMs))
     }
 
+    /** B-style reset countdown: "↻ 2H14", "↻ 3D04", "" when unknown. */
+    fun formatResetShort(resetsAtEpochMs: Long?, nowEpochMs: Long = System.currentTimeMillis()): String {
+        if (resetsAtEpochMs == null) return ""
+        val totalMin = max(0L, (resetsAtEpochMs - nowEpochMs) / 60_000L)
+        val days = totalMin / (60L * 24L)
+        val hours = (totalMin % (60L * 24L)) / 60L
+        val minutes = totalMin % 60L
+        return if (days > 0L) {
+            String.format(Locale.US, "↻ %dD%02d", days, hours)
+        } else {
+            String.format(Locale.US, "↻ %dH%02d", hours, minutes)
+        }
+    }
+
+    /** Elapsed time since last sync: "12M AGO" / "3H AGO". */
+    fun formatAgo(epochMs: Long, nowEpochMs: Long = System.currentTimeMillis()): String {
+        if (epochMs <= 0L) return "--"
+        val min = max(0L, (nowEpochMs - epochMs) / 60_000L)
+        return if (min < 60L) "${min}M AGO" else "${min / 60L}H AGO"
+    }
+
+    /** Vive remaining clock: "1:32". */
+    fun formatViveClock(remainingMs: Long): String {
+        val totalMin = max(0L, (remainingMs + 59_999L) / 60_000L)
+        return String.format(Locale.US, "%d:%02d", totalMin / 60L, totalMin % 60L)
+    }
+
     fun formatResetAbsolute(epochMs: Long?): String {
         if (epochMs == null || epochMs <= 0L) return ""
         val fmt = SimpleDateFormat("M/d HH:mm", Locale.getDefault())

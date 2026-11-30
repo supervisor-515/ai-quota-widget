@@ -36,17 +36,16 @@ class ViveCodingTileService : TileService() {
         val now = System.currentTimeMillis()
         val active = endAt > now
 
-        tile.label = "Vibe 코딩"
+        tile.label = getString(com.quotapulse.app.R.string.tile_title)
         tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = if (active) {
-                val remMin = max(1L, (endAt - now + 59_999L) / 60_000L)
-                "${ViveCodingService.formatRemainingMinutes(remMin)} 남음"
+                getString(
+                    com.quotapulse.app.R.string.tile_on_sub,
+                    com.quotapulse.app.data.model.TimeFormatter.formatViveClock(endAt - now)
+                )
             } else {
-                val settings = (application as? QuotaPulseApp)?.store?.loadSettings()
-                val durLabel = ViveCodingService.formatRemainingMinutes((settings?.vibeDurationMinutes ?: 120).toLong())
-                val interval = settings?.vibeIntervalMinutes ?: 1
-                "$durLabel · ${interval}분 갱신"
+                getString(com.quotapulse.app.R.string.tile_off_sub)
             }
         }
         tile.updateTile()

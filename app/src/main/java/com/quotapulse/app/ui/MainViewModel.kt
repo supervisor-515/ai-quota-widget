@@ -9,6 +9,7 @@ import android.webkit.CookieManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.quotapulse.app.QuotaPulseApp
+import com.quotapulse.app.R
 import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.DataSourceMode
 import com.quotapulse.app.data.model.DisplayMetricMode
@@ -96,6 +97,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
     }
 
+    private fun str(id: Int, vararg args: Any): String = app.getString(id, *args)
+
     fun clearStatusMessage() {
         _statusMessage.value = null
     }
@@ -110,9 +113,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isRefreshing.value = true
             try {
                 repo.refreshAll()
-                _statusMessage.value = "최신 한도 정보를 동기화했습니다"
+                _statusMessage.value = str(R.string.msg_sync_ok)
             } catch (e: Exception) {
-                _statusMessage.value = "동기화 오류: ${e.message}"
+                _statusMessage.value = str(R.string.msg_sync_fail)
             } finally {
                 _isRefreshing.value = false
             }
@@ -122,7 +125,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadDemoPreview() {
         store.loadSampleDemoSnapshot()
         WidgetUpdater.updateAllWidgets(app)
-        _statusMessage.value = "샘플 데이터를 적용했습니다. 홈 화면 위젯과 추이 그래프를 바로 미리볼 수 있습니다."
+        _statusMessage.value = str(R.string.sample_badge)
     }
 
     fun startCodexBrowserOAuth(openUrlInBrowser: (String) -> Unit) {
@@ -151,7 +154,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun completeCodexOAuthManualUrl(callbackUrl: String) {
         val session = pendingOAuthSession ?: run {
-            _statusMessage.value = "먼저 'ChatGPT 브라우저 로그인' 버튼을 눌러 주세요"
+            _statusMessage.value = str(R.string.msg_login_cancel)
             return
         }
         manualOAuthOverride = true
@@ -176,11 +179,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val found = LanBridgeScanner.scan()
                 _discoveredBridges.value = found
-                _statusMessage.value = if (found.isEmpty()) {
-                    "같은 Wi-Fi에서 실행 중인 PC 브릿지를 찾지 못했습니다"
-                } else {
-                    "PC 브릿지 ${found.size}개를 찾았습니다! 탭하여 바로 연결하세요."
-                }
+                _statusMessage.value = if (found.isEmpty()) str(R.string.msg_bridge_fail) else "PC BRIDGE ${found.size}"
             } finally {
                 _isScanningLan.value = false
             }
@@ -194,7 +193,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun applyBridgePairingUri(rawInput: String): Boolean {
         val trimmed = rawInput.trim()
         if (trimmed.isBlank()) {
-            _statusMessage.value = "페어링 링크 또는 JSON을 입력해 주세요"
+            _statusMessage.value = str(R.string.msg_bridge_fail)
             return false
         }
 
@@ -215,7 +214,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (url.isNullOrBlank()) {
-            _statusMessage.value = "올바른 페어링 링크(quotapulse://bridge?url=...) 형식이 아닙니다"
+            _statusMessage.value = str(R.string.msg_bridge_fail)
             return false
         }
 
@@ -229,89 +228,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             store.secure.putSecret(SecurePrefs.KEY_BRIDGE_TOKEN, token)
         }
         reloadCredentialStatus()
-        _statusMessage.value = "PC 브릿지 페어링 완료! 연결을 확인하고 동기화합니다."
+        _statusMessage.value = str(R.string.msg_bridge_ok)
         testBridge(url, token.orEmpty())
         refreshNow()
         return true
     }
-
-    fun applyAntigravityPaste(rawText: String, isRemaining: Boolean): Boolean {
-        val parsed = QuotaParsers.parseAntigravityTextPaste(rawText, inputIsRemaining = isRemaining)
-        if (parsed == null) {
-            _statusMessage.value = "텍스트에서 퍼센트(%)와 5h/주간 정보를 찾지 못했습니다. 예시 형식을 확인해 주세요."
-            return false
-        }
-        repo.saveManualAntigravityQuota(parsed)
-        _statusMessage.value = "Antigravity 한도(${parsed.windows.size}개 항목)를 저장하고 위젯을 갱신했습니다"
-        return true
-    }
-
-    fun saveAntigravityManualValues(
-        gemini5hRemaining: Int,
-        gemini5hResetDuration: String,
-        gemini7dRemaining: Int,
-        gemini7dResetDuration: String,
-        cg5hRemaining: Int,
-        cg5hResetDuration: String,
-        cg7dRemaining: Int,
-        cg7dResetDuration: String
-    ) {
-        val now = System.currentTimeMillis()
-        val g5Reset = QuotaParsers.parseDurationToMs(gemini5hResetDuration)?.let { now + it }
-            ?: (now + 5L * 3600_000L)
-        val g7Reset = QuotaParsers.parseDurationToMs(gemini7dResetDuration)?.let { now + it }
-            ?: (now + 7L * 86400_000L)
-        val c5Reset = QuotaParsers.parseDurationToMs(cg5hResetDuration)?.let { now + it }
-            ?: (now + 5L * 3600_000L)
-        val c7Reset = QuotaParsers.parseDurationToMs(cg7dResetDuration)?.let { now + it }
-            ?: (now + 7L * 86400_000L)
-
-        val quota = ProviderQuota(
-            provider = ProviderId.ANTIGRAVITY,
-            status = ProviderStatus.OK,
-            planLabel = "수동 추적",
-            sourceUsed = "manual",
-            windows = listOf(
-                QuotaWindow(
-                    id = "gemini_5h",
-                    label = "Gemini 5h",
-                    group = "Gemini",
-                    kind = WindowKind.FIVE_HOUR,
-                    usedPercent = (100 - gemini5hRemaining).coerceIn(0, 100).toDouble(),
-                    resetsAtEpochMs = g5Reset
-                ),
-                QuotaWindow(
-                    id = "gemini_weekly",
-                    label = "Gemini 주간",
-                    group = "Gemini",
-                    kind = WindowKind.WEEKLY,
-                    usedPercent = (100 - gemini7dRemaining).coerceIn(0, 100).toDouble(),
-                    resetsAtEpochMs = g7Reset
-                ),
-                QuotaWindow(
-                    id = "claude_gpt_5h",
-                    label = "Claude/GPT 5h",
-                    group = "Claude/GPT",
-                    kind = WindowKind.FIVE_HOUR,
-                    usedPercent = (100 - cg5hRemaining).coerceIn(0, 100).toDouble(),
-                    resetsAtEpochMs = c5Reset
-                ),
-                QuotaWindow(
-                    id = "claude_gpt_weekly",
-                    label = "Claude/GPT 주간",
-                    group = "Claude/GPT",
-                    kind = WindowKind.WEEKLY,
-                    usedPercent = (100 - cg7dRemaining).coerceIn(0, 100).toDouble(),
-                    resetsAtEpochMs = c7Reset
-                )
-            ),
-            updatedAtEpochMs = now
-        )
-        repo.saveManualAntigravityQuota(quota)
-        _statusMessage.value = "Antigravity 한도를 저장했습니다 (리셋 시간 도달 시 자동 100% 복구)"
-    }
-
-    // --- General & Widget Settings ---
 
     fun updateSourceMode(mode: DataSourceMode) {
         updateSettings { it.copy(sourceMode = mode) }
@@ -355,11 +276,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateRefreshInterval(minutes: Int) {
         updateSettings { it.copy(refreshIntervalMinutes = minutes) }
         QuotaRefreshWorker.schedulePeriodic(app, minutes)
-        _statusMessage.value = if (minutes == 0) {
-            "자동 갱신이 꺼졌습니다 (수동 새로고침 전용)"
-        } else {
-            "백그라운드 자동 갱신 주기가 ${minutes}분으로 설정되었습니다"
-        }
     }
 
     // --- Vibe Coding Settings ---
@@ -383,16 +299,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val curSettings = store.loadSettings()
         ViveCodingService.toggle(app)
         _statusMessage.value = if (wasRunning) {
-            "Vibe 코딩 모드를 중지했습니다"
+            str(R.string.toast_vive_stop)
         } else {
-            val durLabel = ViveCodingService.formatRemainingMinutes(curSettings.vibeDurationMinutes.toLong())
-            "Vibe 코딩 시작! $durLabel 동안 ${curSettings.vibeIntervalMinutes}분마다 한도를 갱신합니다."
+            "VIVE ● " + com.quotapulse.app.data.model.TimeFormatter.formatViveClock(curSettings.vibeDurationMinutes * 60_000L)
         }
     }
 
     fun extendVibeCoding() {
         ViveCodingService.extendOneHour(app)
-        _statusMessage.value = "Vibe 코딩 모드를 1시간 연장했습니다"
+        _statusMessage.value = "VIVE +1H"
     }
 
     // --- Granular Notification Settings ---
@@ -465,7 +380,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             store.secure.putSecret(SecurePrefs.KEY_BRIDGE_TOKEN, bearerToken.trim())
         }
         reloadCredentialStatus()
-        _statusMessage.value = "PC 브릿지 설정을 저장했습니다"
+        _statusMessage.value = str(R.string.msg_bridge_ok)
     }
 
     fun clearBridgeConfig() {
@@ -473,19 +388,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.secure.putSecret(SecurePrefs.KEY_BRIDGE_TOKEN, null)
         reloadCredentialStatus()
         _bridgeTestResult.value = null
-        _statusMessage.value = "PC 브릿지 설정을 초기화했습니다"
+        _statusMessage.value = str(R.string.msg_disconnected)
     }
 
     fun testBridge(url: String, tokenInput: String) {
         viewModelScope.launch {
-            _bridgeTestResult.value = "연결 테스트 중..."
+            _bridgeTestResult.value = str(R.string.connect_bridge_scanning)
             val effectiveToken = tokenInput.ifBlank { store.secure.getSecret(SecurePrefs.KEY_BRIDGE_TOKEN) }
             val result = repo.testBridgeConnection(url, effectiveToken)
             _bridgeTestResult.value = if (result.isSuccess) {
-                val found = result.providers.keys.joinToString(", ") { it.displayName }.ifBlank { "없음" }
-                "연결 성공! (${result.detectedEndpoint})\n감지된 서비스: $found"
+                val found = result.providers.keys.joinToString(" / ") { it.name }.ifBlank { "--" }
+                "OK ● ${result.detectedEndpoint} · $found"
             } else {
-                "연결 실패: ${result.errorMessage}"
+                "FAIL ● ${result.errorMessage}"
             }
         }
     }
@@ -495,7 +410,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (refreshToken.isNotBlank()) store.secure.putSecret(SecurePrefs.KEY_CODEX_REFRESH_TOKEN, refreshToken.trim())
         if (accountId.isNotBlank()) store.secure.putSecret(SecurePrefs.KEY_CODEX_ACCOUNT_ID, accountId.trim())
         reloadCredentialStatus()
-        _statusMessage.value = "Codex 토큰을 암호화하여 저장했습니다"
+        _statusMessage.value = str(R.string.msg_login_ok, "GPT")
         refreshNow()
     }
 
@@ -507,7 +422,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         expireDomainCookies("https://chatgpt.com")
         repo.clearProviderState(ProviderId.CODEX)
         reloadCredentialStatus()
-        _statusMessage.value = "Codex 연동 정보와 캐시를 삭제했습니다"
+        _statusMessage.value = str(R.string.msg_disconnected)
     }
 
     fun saveClaudeCredentials(sessionKey: String, oauthToken: String) {
@@ -518,7 +433,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             store.secure.putSecret(SecurePrefs.KEY_CLAUDE_OAUTH_TOKEN, oauthToken.trim())
         }
         reloadCredentialStatus()
-        _statusMessage.value = "Claude 인증 정보를 암호화하여 저장했습니다"
+        _statusMessage.value = str(R.string.msg_login_ok, "CLAUDE")
         refreshNow()
     }
 
@@ -529,7 +444,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         expireDomainCookies("https://claude.ai")
         repo.clearProviderState(ProviderId.CLAUDE)
         reloadCredentialStatus()
-        _statusMessage.value = "Claude 연동 정보와 캐시를 삭제했습니다"
+        _statusMessage.value = str(R.string.msg_disconnected)
     }
 
     fun clearAntigravityWeb() {
@@ -537,7 +452,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         expireDomainCookies("https://antigravity.google.com")
         repo.clearProviderState(ProviderId.ANTIGRAVITY)
         reloadCredentialStatus()
-        _statusMessage.value = "Antigravity 웹 연동을 해제하고 캐시를 정리했습니다"
+        _statusMessage.value = str(R.string.msg_disconnected)
     }
 
     private fun expireDomainCookies(url: String) {
@@ -557,11 +472,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendTestNotification() {
         val ok = repo.notificationManager.sendTestNotification()
-        _statusMessage.value = if (ok) {
-            "테스트 알림을 발송했습니다"
-        } else {
-            "알림 권한이 필요합니다. 먼저 알림 권한을 허용해 주세요."
-        }
+        _statusMessage.value = if (ok) str(R.string.msg_test_sent) else str(R.string.msg_need_perm)
     }
 
     fun hasNotificationPermission(): Boolean = repo.notificationManager.hasNotificationPermission()
@@ -587,24 +498,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val icon = android.graphics.drawable.Icon.createWithResource(app, com.quotapulse.app.R.drawable.ic_tile_vive)
                 statusBarManager?.requestAddTileService(
                     component,
-                    "Vibe 코딩",
+                    str(R.string.tile_title),
                     icon,
                     app.mainExecutor
                 ) { resultCode ->
                     _statusMessage.value = when (resultCode) {
                         android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
-                            "빠른 설정창에 'Vibe 코딩' 버튼이 추가되었습니다!"
+                            str(R.string.msg_tile_added)
                         android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
-                            "빠른 설정창에 이미 'Vibe 코딩' 버튼이 추가되어 있습니다."
+                            str(R.string.msg_tile_added)
                         else ->
-                            "상단바를 두 번 내려 빠른 설정 편집에서 'Vibe 코딩'을 추가해 주세요."
+                            str(R.string.msg_tile_manual)
                     }
                 }
             } catch (_: Exception) {
-                _statusMessage.value = "상단바를 두 번 내려 빠른 설정 편집에서 'Vibe 코딩' 버튼을 추가해 주세요."
+                _statusMessage.value = str(R.string.msg_tile_manual)
             }
         } else {
-            _statusMessage.value = "상단바를 두 번 내려 빠른 설정 편집(연필 아이콘)에서 'Vibe 코딩' 버튼을 끌어다 놓으세요."
+            _statusMessage.value = str(R.string.msg_tile_manual)
         }
     }
 
@@ -614,7 +525,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val provider = ComponentName(app, widgetClass)
             manager.requestPinAppWidget(provider, null, null)
         } else {
-            _statusMessage.value = "런처에서 직접 위젯 추가를 이용해 주세요 (홈 화면 길게 누르기 → 위젯 → QuotaPulse)"
+            _statusMessage.value = str(R.string.msg_widget_manual)
         }
     }
 

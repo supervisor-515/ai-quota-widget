@@ -42,7 +42,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.service.ViveCodingService
-import com.quotapulse.app.ui.AntigravityQuickInputDialog
 import com.quotapulse.app.ui.ConnectionsScreen
 import com.quotapulse.app.ui.DashboardScreen
 import com.quotapulse.app.ui.MainViewModel
@@ -51,6 +50,26 @@ import com.quotapulse.app.ui.WebLoginActivity
 import com.quotapulse.app.ui.theme.CardSurface
 import com.quotapulse.app.ui.theme.DarkBg
 import com.quotapulse.app.ui.theme.QuotaPulseTheme
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.Snackbar
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.quotapulse.app.ui.components.Mono
+import com.quotapulse.app.ui.standby.ViveStandbyActivity
+import com.quotapulse.app.ui.theme.Fg
+import com.quotapulse.app.ui.theme.FgMuted
+import com.quotapulse.app.ui.theme.Ink
+import com.quotapulse.app.ui.theme.MonoFont
+import com.quotapulse.app.ui.theme.Paper
+import com.quotapulse.app.ui.theme.PaperText
 
 class MainActivity : ComponentActivity() {
 
@@ -84,7 +103,6 @@ class MainActivity : ComponentActivity() {
 
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 var hasNotifPerm by remember { mutableStateOf(vm.hasNotificationPermission()) }
-                var showAgyDialog by remember { mutableStateOf(false) }
                 val snackbarHostState = remember { SnackbarHostState() }
 
                 // Refresh notification permission & Vibe Coding state whenever returning to the app
@@ -128,40 +146,45 @@ class MainActivity : ComponentActivity() {
                     vm.clearStatusMessage()
                 }
 
-                if (showAgyDialog) {
-                    AntigravityQuickInputDialog(
-                        currentQuota = snapshot[ProviderId.ANTIGRAVITY],
-                        onDismiss = { showAgyDialog = false },
-                        onApplyPaste = { text, isRem -> vm.applyAntigravityPaste(text, isRem) },
-                        onApplyManual = { g5, g5r, g7, g7r, c5, c5r, c7, c7r ->
-                            vm.saveAntigravityManualValues(g5, g5r, g7, g7r, c5, c5r, c7, c7r)
-                        }
-                    )
-                }
+                val openStandby = { context.startActivity(ViveStandbyActivity.createIntent(context)) }
 
                 Scaffold(
-                    containerColor = DarkBg,
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    containerColor = Ink,
+                    snackbarHost = {
+                        SnackbarHost(snackbarHostState) { data ->
+                            Snackbar(containerColor = Paper, contentColor = PaperText) {
+                                Text(data.visuals.message, fontFamily = MonoFont, fontSize = 12.sp)
+                            }
+                        }
+                    },
                     bottomBar = {
-                        NavigationBar(containerColor = CardSurface) {
-                            NavigationBarItem(
-                                selected = selectedTab == 0,
-                                onClick = { selectedTab = 0 },
-                                icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
-                                label = { Text("대시보드") }
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 1,
-                                onClick = { selectedTab = 1 },
-                                icon = { Icon(Icons.Default.Link, contentDescription = null) },
-                                label = { Text("연동") }
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 2,
-                                onClick = { selectedTab = 2 },
-                                icon = { Icon(Icons.Default.Tune, contentDescription = null) },
-                                label = { Text("위젯·알림") }
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .height(60.dp)
+                        ) {
+                            listOf(
+                                stringResource(R.string.tab_quota),
+                                stringResource(R.string.tab_connect),
+                                stringResource(R.string.tab_settings)
+                            ).forEachIndexed { index, label ->
+                                val on = selectedTab == index
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clickable(role = Role.Tab) { selectedTab = index },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Mono(
+                                        text = if (on) "● $label" else label,
+                                        color = if (on) Fg else FgMuted,
+                                        bold = on,
+                                        size = 11.sp
+                                    )
+                                }
+                            }
                         }
                     }
                 ) { innerPadding ->
@@ -178,12 +201,16 @@ class MainActivity : ComponentActivity() {
                                 viveEndsAtMs = viveEndsAtMs,
                                 isRefreshing = isRefreshing,
                                 onRefresh = { vm.refreshNow() },
-                                onToggleVibeCoding = { vm.toggleViveCoding() },
                                 onLoadDemo = { vm.loadDemoPreview() },
                                 onNavigateConnections = { selectedTab = 1 },
-                                onQuickInputAntigravity = { showAgyDialog = true }
+                                onViveCta = {
+                                    if (!ViveCodingService.isRunningNow()) vm.toggleViveCoding()
+                                    openStandby()
+                                },
+                                onExtendVive = { vm.extendVibeCoding() }
                             )
                             1 -> ConnectionsScreen(
+                                snapshot = snapshot,
                                 settings = settings,
                                 credentials = credentials,
                                 bridgeTestResult = bridgeTestResult,
@@ -210,7 +237,6 @@ class MainActivity : ComponentActivity() {
                                 onClearCodex = { vm.clearCodexCredentials() },
                                 onSaveClaudeTokens = { sk, oa -> vm.saveClaudeCredentials(sk, oa) },
                                 onClearClaude = { vm.clearClaudeCredentials() },
-                                onOpenAntigravityQuickInput = { showAgyDialog = true },
                                 onClearAntigravity = { vm.clearAntigravityWeb() }
                             )
                             2 -> PreferencesScreen(
@@ -224,6 +250,7 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onToggleViveCoding = { vm.toggleViveCoding() },
                                 onExtendViveCoding = { vm.extendVibeCoding() },
+                                onOpenStandby = openStandby,
                                 onVibeDurationChange = { vm.updateVibeDuration(it) },
                                 onVibeIntervalChange = { vm.updateVibeInterval(it) },
                                 onVibePauseScreenOffChange = { vm.updateVibePauseWhenScreenOff(it) },

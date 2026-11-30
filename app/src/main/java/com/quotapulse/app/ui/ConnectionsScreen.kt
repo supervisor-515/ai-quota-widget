@@ -1,11 +1,8 @@
 package com.quotapulse.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,27 +11,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,32 +23,33 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.quotapulse.app.R
 import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.DataSourceMode
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.network.DiscoveredBridge
-import com.quotapulse.app.ui.theme.BorderSubtle
-import com.quotapulse.app.ui.theme.CardSurface
-import com.quotapulse.app.ui.theme.CardSurfaceAlt
-import com.quotapulse.app.ui.theme.ClaudeColor
-import com.quotapulse.app.ui.theme.CodexColor
-import com.quotapulse.app.ui.theme.DangerColor
-import com.quotapulse.app.ui.theme.GeminiColor
-import com.quotapulse.app.ui.theme.IndigoColor
-import com.quotapulse.app.ui.theme.TextMuted
-import com.quotapulse.app.ui.theme.TextPrimary
-import com.quotapulse.app.ui.theme.TextSecondary
-import com.quotapulse.app.ui.theme.WarnColor
+import com.quotapulse.app.ui.components.Segmented
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import com.quotapulse.app.data.model.ProviderStatus
+import com.quotapulse.app.data.model.QuotaSnapshot
+import com.quotapulse.app.ui.components.Mono
+import com.quotapulse.app.ui.components.PillButton
+import com.quotapulse.app.ui.theme.Alert
+import com.quotapulse.app.ui.theme.Fg
+import com.quotapulse.app.ui.theme.FgMuted
+import com.quotapulse.app.ui.theme.InkLine
+import com.quotapulse.app.ui.theme.MonoFont
 
 @Composable
 fun ConnectionsScreen(
+    snapshot: QuotaSnapshot,
     settings: AppSettings,
     credentials: CredentialStatus,
     bridgeTestResult: String?,
@@ -87,696 +69,259 @@ fun ConnectionsScreen(
     onClearCodex: () -> Unit,
     onSaveClaudeTokens: (sessionKey: String, oauthToken: String) -> Unit,
     onClearClaude: () -> Unit,
-    onOpenAntigravityQuickInput: () -> Unit,
     onClearAntigravity: () -> Unit
 ) {
-    var bridgeUrl by remember(settings.bridgeBaseUrl) { mutableStateOf(settings.bridgeBaseUrl) }
-    var bridgeToken by remember { mutableStateOf("") }
-    var pairingUriInput by remember { mutableStateOf("") }
-    var showPairingBox by remember { mutableStateOf(false) }
-
-    var showCodexManual by remember { mutableStateOf(false) }
-    var codexCallbackUrl by remember { mutableStateOf("") }
+    var open by remember { mutableStateOf<ProviderId?>(null) }
+    var callbackUrl by remember { mutableStateOf("") }
     var codexAccess by remember { mutableStateOf("") }
     var codexRefresh by remember { mutableStateOf("") }
-    var codexAccountId by remember { mutableStateOf("") }
-
-    var showClaudeManual by remember { mutableStateOf(false) }
-    var claudeSessionKey by remember { mutableStateOf("") }
+    var codexAccount by remember { mutableStateOf("") }
+    var claudeSession by remember { mutableStateOf("") }
     var claudeOAuth by remember { mutableStateOf("") }
+    var bridgeUrl by remember(settings.bridgeBaseUrl) { mutableStateOf(settings.bridgeBaseUrl) }
+    var bridgeToken by remember { mutableStateOf("") }
+    var pairing by remember { mutableStateOf("") }
+    var showPair by remember { mutableStateOf(false) }
 
-    val codexConnected = credentials.hasCodexCookie || credentials.hasCodexOAuth
-    val claudeConnected = credentials.hasClaudeCookie || credentials.hasClaudeOAuth
-    val agyConnected = credentials.hasAgyWeb
-    val bridgeConnected = settings.bridgeBaseUrl.isNotBlank()
-
-    // Connected cards start collapsed to keep the Connections screen clean; unconfigured start expanded
-    var expandCodex by remember { mutableStateOf(!codexConnected || codexOAuthPending) }
-    var expandClaude by remember { mutableStateOf(!claudeConnected) }
-    var expandAgy by remember { mutableStateOf(!agyConnected) }
-    var expandBridge by remember { mutableStateOf(bridgeConnected || !codexConnected || !claudeConnected || !agyConnected) }
+    val codexOn = credentials.hasCodexCookie || credentials.hasCodexOAuth
+    val claudeOn = credentials.hasClaudeCookie || credentials.hasClaudeOAuth
+    val agyOn = credentials.hasAgyWeb
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 18.dp, bottom = 24.dp)
     ) {
         item {
-            Text(
-                text = "서비스 연동",
-                color = TextPrimary,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
-            Text(
-                text = "모든 토큰과 쿠키는 기기 내 Android Keystore(AES-256)로 암호화 보관됩니다.",
-                color = TextMuted,
-                fontSize = 12.sp
-            )
-            Spacer(Modifier.height(10.dp))
-
-            // Compact 3-service + Bridge status summary bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ConnectionSummaryChip(
-                    label = "Codex",
-                    connected = codexConnected,
-                    accent = CodexColor,
-                    modifier = Modifier.weight(1f),
-                    onClick = { expandCodex = !expandCodex }
-                )
-                ConnectionSummaryChip(
-                    label = "Claude",
-                    connected = claudeConnected,
-                    accent = ClaudeColor,
-                    modifier = Modifier.weight(1f),
-                    onClick = { expandClaude = !expandClaude }
-                )
-                ConnectionSummaryChip(
-                    label = "AGY",
-                    connected = agyConnected,
-                    accent = GeminiColor,
-                    modifier = Modifier.weight(1f),
-                    onClick = { expandAgy = !expandAgy }
-                )
-                ConnectionSummaryChip(
-                    label = "Bridge",
-                    connected = bridgeConnected,
-                    accent = IndigoColor,
-                    modifier = Modifier.weight(1f),
-                    onClick = { expandBridge = !expandBridge }
-                )
-            }
+            Mono(stringResource(R.string.connect_header), bold = true, spacing = 2.sp)
+            Spacer(Modifier.height(22.dp))
+            HorizontalDivider(color = InkLine)
         }
 
-        // 1. Codex Direct (Browser OAuth PKCE first + fixed WebView)
+        // GPT CODEX
         item {
-            val statusLabel = when {
-                credentials.hasCodexCookie && credentials.hasCodexOAuth -> "브라우저+웹 연동됨"
-                credentials.hasCodexOAuth -> "OAuth 연동됨"
-                credentials.hasCodexCookie -> "웹 로그인 연동됨"
-                else -> "미연동"
-            }
-            CollapsibleSectionCard(
-                title = "Codex (ChatGPT) 폰 단독 연동",
-                badgeText = statusLabel,
-                badgeColor = if (codexConnected) CodexColor else TextMuted,
-                expanded = expandCodex || codexOAuthPending,
-                onToggleExpand = { expandCodex = !expandCodex }
+            ServiceRow(
+                label = stringResource(R.string.svc_gpt),
+                connected = codexOn,
+                needsLogin = snapshot[ProviderId.CODEX].status == ProviderStatus.UNAUTHENTICATED,
+                expanded = open == ProviderId.CODEX,
+                onToggle = { open = if (open == ProviderId.CODEX) null else ProviderId.CODEX },
+                onLogin = onStartCodexBrowserOAuth
             ) {
-                Text(
-                    text = "시스템 Chrome 브라우저로 정식 Codex OAuth 로그인을 진행하면 Google/Apple/이메일 계정 모두 바로 연동되고 자동 갱신됩니다.",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
-                Button(
-                    onClick = onStartCodexBrowserOAuth,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = CodexColor)
-                ) {
-                    Text(
-                        text = if (codexOAuthPending) "브라우저 로그인 대기 중... (다시 열기)" else "ChatGPT 브라우저 로그인 (추천)",
-                        color = Color(0xFF041C14),
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
                 if (codexOAuthPending) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = CardSurfaceAlt,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "브라우저에서 로그인하면 자동으로 완료됩니다. 만약 브라우저가 '연결할 수 없음(localhost:1455)' 화면에 멈추면 주소창 URL을 복사해 아래에 붙여넣으세요.",
-                                color = WarnColor,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp
-                            )
-                            OutlinedTextField(
-                                value = codexCallbackUrl,
-                                onValueChange = { codexCallbackUrl = it },
-                                label = { Text("http://localhost:1455/auth/callback?code=... 붙여넣기") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Button(
-                                onClick = {
-                                    onCompleteCodexOAuthManualUrl(codexCallbackUrl)
-                                    codexCallbackUrl = ""
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("콜백 URL로 로그인 완료")
-                            }
-                        }
-                    }
+                    Mono(stringResource(R.string.connect_oauth_pending), color = FgMuted, size = 10.sp)
+                    MonoField(callbackUrl, { callbackUrl = it }, stringResource(R.string.connect_callback_url), secret = false)
+                    PillButton(stringResource(R.string.connect_done), {
+                        onCompleteCodexOAuthManualUrl(callbackUrl); callbackUrl = ""
+                    }, Modifier.fillMaxWidth())
                 }
-
-                OutlinedButton(
-                    onClick = { onLaunchWebLogin(ProviderId.CODEX) },
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, BorderSubtle)
-                ) {
-                    Text("인앱 WebView 로그인 (보조)", color = TextSecondary)
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    TextButton(onClick = { showCodexManual = !showCodexManual }) {
-                        Text(
-                            if (showCodexManual) "CLI OAuth 직접 입력 닫기 ▲" else "CLI OAuth 토큰 직접 입력 ▼",
-                            color = TextMuted,
-                            fontSize = 12.sp
-                        )
-                    }
-                    if (codexConnected) {
-                        TextButton(onClick = onClearCodex) {
-                            Text("연동 해제", color = DangerColor, fontSize = 12.sp)
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = showCodexManual) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "PC의 ~/.codex/auth.json 에서 tokens.access_token / refresh_token 을 붙여넣을 수도 있습니다.",
-                            color = TextMuted,
-                            fontSize = 11.sp
-                        )
-                        OutlinedTextField(
-                            value = codexAccess,
-                            onValueChange = { codexAccess = it },
-                            label = { Text("Access Token") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = codexRefresh,
-                            onValueChange = { codexRefresh = it },
-                            label = { Text("Refresh Token (자동 갱신용)") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = codexAccountId,
-                            onValueChange = { codexAccountId = it },
-                            label = { Text("ChatGPT Account ID (선택)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = {
-                                onSaveCodexTokens(codexAccess, codexRefresh, codexAccountId)
-                                codexAccess = ""
-                                codexRefresh = ""
-                                codexAccountId = ""
-                                showCodexManual = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Codex 토큰 저장 및 동기화")
-                        }
-                    }
+                PillButton(stringResource(R.string.connect_web_login), { onLaunchWebLogin(ProviderId.CODEX) }, Modifier.fillMaxWidth(), primary = false)
+                Mono(stringResource(R.string.connect_token_toggle), color = FgMuted, size = 10.sp)
+                MonoField(codexAccess, { codexAccess = it }, stringResource(R.string.connect_access_token))
+                MonoField(codexRefresh, { codexRefresh = it }, stringResource(R.string.connect_refresh_token))
+                MonoField(codexAccount, { codexAccount = it }, stringResource(R.string.connect_account_id), secret = false)
+                PillButton(stringResource(R.string.connect_save), {
+                    onSaveCodexTokens(codexAccess, codexRefresh, codexAccount)
+                    codexAccess = ""; codexRefresh = ""; codexAccount = ""; open = null
+                }, Modifier.fillMaxWidth())
+                if (codexOn) {
+                    Disconnect { onClearCodex(); open = null }
                 }
             }
         }
 
-        // 2. Claude Code Direct
+        // CLAUDE CODE
         item {
-            val statusLabel = when {
-                credentials.hasClaudeCookie && credentials.hasClaudeOAuth -> "웹+OAuth 연동됨"
-                credentials.hasClaudeCookie -> "웹 세션 연동됨"
-                credentials.hasClaudeOAuth -> "OAuth 연동됨"
-                else -> "미연동"
-            }
-            CollapsibleSectionCard(
-                title = "Claude Code 폰 단독 연동",
-                badgeText = statusLabel,
-                badgeColor = if (claudeConnected) ClaudeColor else TextMuted,
-                expanded = expandClaude,
-                onToggleExpand = { expandClaude = !expandClaude }
+            ServiceRow(
+                label = stringResource(R.string.svc_claude),
+                connected = claudeOn,
+                needsLogin = snapshot[ProviderId.CLAUDE].status == ProviderStatus.UNAUTHENTICATED,
+                expanded = open == ProviderId.CLAUDE,
+                onToggle = { open = if (open == ProviderId.CLAUDE) null else ProviderId.CLAUDE },
+                onLogin = { onLaunchWebLogin(ProviderId.CLAUDE) }
             ) {
-                Text(
-                    text = "Anthropic OAuth 사용량 API는 429 제한이 잦아, 웹 로그인(sessionKey 쿠키) 방식을 권장합니다.",
-                    color = TextMuted,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp
-                )
-                Button(
-                    onClick = { onLaunchWebLogin(ProviderId.CLAUDE) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeColor)
-                ) {
-                    Text("Claude 웹 로그인 (WebView)", color = Color(0xFF1F0B07), fontWeight = FontWeight.Bold)
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    TextButton(onClick = { showClaudeManual = !showClaudeManual }) {
-                        Text(
-                            if (showClaudeManual) "쿠키/토큰 직접 입력 닫기 ▲" else "sessionKey / OAuth 직접 입력 ▼",
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                    if (claudeConnected) {
-                        TextButton(onClick = onClearClaude) {
-                            Text("연동 해제", color = DangerColor, fontSize = 12.sp)
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = showClaudeManual) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = claudeSessionKey,
-                            onValueChange = { claudeSessionKey = it },
-                            label = { Text("claude.ai sessionKey 쿠키 (sk-ant-sid...)") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = claudeOAuth,
-                            onValueChange = { claudeOAuth = it },
-                            label = { Text("Claude Code OAuth Access Token (선택)") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = {
-                                onSaveClaudeTokens(claudeSessionKey, claudeOAuth)
-                                claudeSessionKey = ""
-                                claudeOAuth = ""
-                                showClaudeManual = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Claude 인증 저장 및 동기화")
-                        }
-                    }
+                Mono(stringResource(R.string.connect_token_toggle), color = FgMuted, size = 10.sp)
+                MonoField(claudeSession, { claudeSession = it }, stringResource(R.string.connect_session_key))
+                MonoField(claudeOAuth, { claudeOAuth = it }, stringResource(R.string.connect_oauth_token))
+                PillButton(stringResource(R.string.connect_save), {
+                    onSaveClaudeTokens(claudeSession, claudeOAuth)
+                    claudeSession = ""; claudeOAuth = ""; open = null
+                }, Modifier.fillMaxWidth())
+                if (claudeOn) {
+                    Disconnect { onClearClaude(); open = null }
                 }
             }
         }
 
-        // 3. Antigravity (agy) — Phone-only official web login + quick input
+        // GEMINI AGY
         item {
-            CollapsibleSectionCard(
-                title = "Antigravity (agy) 폰 단독 연동",
-                badgeText = if (agyConnected) "웹 로그인 연동됨" else "미연동",
-                badgeColor = if (agyConnected) GeminiColor else TextMuted,
-                expanded = expandAgy,
-                onToggleExpand = { expandAgy = !expandAgy }
+            ServiceRow(
+                label = stringResource(R.string.svc_gemini),
+                connected = agyOn,
+                needsLogin = snapshot[ProviderId.ANTIGRAVITY].status == ProviderStatus.UNAUTHENTICATED,
+                expanded = open == ProviderId.ANTIGRAVITY,
+                onToggle = { open = if (open == ProviderId.ANTIGRAVITY) null else ProviderId.ANTIGRAVITY },
+                onLogin = { onLaunchWebLogin(ProviderId.ANTIGRAVITY) }
             ) {
-                Text(
-                    text = "PC 없이 공식 웹(antigravity.google.com/remote)에 로그인하면 Settings → Models의 Gemini · Claude/GPT 5시간·주간 한도와 리셋 시간을 자동으로 읽어옵니다.",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
-                )
-                Button(
-                    onClick = { onLaunchWebLogin(ProviderId.ANTIGRAVITY) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = GeminiColor)
-                ) {
-                    Text("Antigravity 웹 로그인 (PC 없이 폰 단독)", color = Color(0xFF04131E), fontWeight = FontWeight.Bold)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    TextButton(onClick = onOpenAntigravityQuickInput) {
-                        Text("수동 입력 / 붙여넣기 (보조)", color = IndigoColor, fontSize = 12.sp)
-                    }
-                    if (agyConnected) {
-                        TextButton(onClick = onClearAntigravity) {
-                            Text("연동 해제", color = DangerColor, fontSize = 12.sp)
-                        }
-                    }
+                PillButton(stringResource(R.string.connect_login_btn), { onLaunchWebLogin(ProviderId.ANTIGRAVITY) }, Modifier.fillMaxWidth(), primary = false)
+                if (agyOn) {
+                    Disconnect { onClearAntigravity(); open = null }
                 }
             }
         }
 
-        // 4. PC Bridge / CodexBar serve + LAN Auto-Discovery + QR / Pairing URI
+        // PC BRIDGE (optional)
         item {
-            CollapsibleSectionCard(
-                title = "PC 브릿지 / CodexBar 연동 (선택)",
-                badgeText = if (bridgeConnected) "URL 설정됨" else "미설정",
-                badgeColor = if (bridgeConnected) IndigoColor else TextMuted,
-                expanded = expandBridge,
-                onToggleExpand = { expandBridge = !expandBridge }
-            ) {
-                Text(
-                    text = "PC에서 quotapulse_bridge.py 실행 시 터미널에 출력되는 QR 코드를 기본 카메라로 스캔하거나, 페어링 링크를 붙여넣으면 URL과 토큰이 한 번에 연동됩니다.",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedButton(
-                        onClick = onScanLanBridges,
-                        enabled = !isScanningLan,
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, GeminiColor)
-                    ) {
-                        if (isScanningLan) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = GeminiColor
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("탐색 중...", color = GeminiColor, fontSize = 12.sp)
-                        } else {
-                            Text("Wi-Fi 자동 찾기", color = GeminiColor, fontSize = 12.sp)
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = { showPairingBox = !showPairingBox },
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, IndigoColor)
-                    ) {
-                        Icon(Icons.Default.QrCode2, contentDescription = null, tint = IndigoColor, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("페어링 링크", color = IndigoColor, fontSize = 12.sp)
-                    }
+            Spacer(Modifier.height(26.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Mono(stringResource(R.string.connect_bridge_label), color = FgMuted, size = 10.sp, modifier = Modifier.weight(1f))
+                if (isScanningLan) {
+                    Mono(stringResource(R.string.connect_bridge_scanning), color = FgMuted, size = 10.sp)
+                } else {
+                    PillButton(stringResource(R.string.connect_bridge_scan), onScanLanBridges, primary = false, height = 32.dp)
                 }
-
-                AnimatedVisibility(visible = showPairingBox) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = CardSurfaceAlt,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "PC 브릿지 터미널의 quotapulse://bridge?... 링크를 붙여넣으세요 (카메라 QR 스캔 시 자동 열림).",
-                                color = TextSecondary,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp
-                            )
-                            OutlinedTextField(
-                                value = pairingUriInput,
-                                onValueChange = { pairingUriInput = it },
-                                label = { Text("quotapulse://bridge?url=...&token=...") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Button(
-                                onClick = {
-                                    if (onApplyBridgePairingUri(pairingUriInput)) {
-                                        pairingUriInput = ""
-                                        showPairingBox = false
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = IndigoColor)
-                            ) {
-                                Text("원클릭 페어링 적용", color = Color.White, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-
-                if (discoveredBridges.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        discoveredBridges.forEach { found ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = CardSurfaceAlt,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { bridgeUrl = found.url }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(found.label, color = GeminiColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        Text(found.url, color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                                    }
-                                    Text("선택", color = GeminiColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = bridgeUrl,
-                    onValueChange = { bridgeUrl = it },
-                    label = { Text("브릿지 URL (예: http://192.168.0.10:8765)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = bridgeToken,
-                    onValueChange = { bridgeToken = it },
-                    label = {
-                        Text(
-                            if (credentials.hasBridgeToken) "Bearer 토큰 (저장됨 · 변경 시만 입력)"
-                            else "Bearer 토큰 (선택)"
-                        )
-                    },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedButton(
-                        onClick = { onTestBridge(bridgeUrl, bridgeToken) },
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, GeminiColor)
-                    ) {
-                        Text("연결 테스트", color = GeminiColor)
-                    }
-                    Button(
-                        onClick = {
-                            onSaveBridge(bridgeUrl, bridgeToken)
-                            bridgeToken = ""
-                        },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = GeminiColor)
-                    ) {
-                        Text("저장", color = Color(0xFF04131E), fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                if (!bridgeTestResult.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = CardSurfaceAlt,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = bridgeTestResult,
-                            color = TextSecondary,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-
-                if (bridgeConnected || credentials.hasBridgeToken) {
-                    TextButton(onClick = {
-                        bridgeUrl = ""
-                        bridgeToken = ""
-                        onClearBridge()
-                    }) {
-                        Text("브릿지 설정 초기화", color = DangerColor, fontSize = 12.sp)
-                    }
-                }
+                Spacer(Modifier.padding(horizontal = 3.dp))
+                PillButton(stringResource(R.string.connect_bridge_pair), { showPair = !showPair }, primary = false, height = 32.dp)
             }
-        }
-
-        // 5. Hybrid Data Source Mode
-        item {
-            SectionCard(title = "데이터 수집 모드") {
-                DataSourceMode.entries.forEach { mode ->
+            Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                discoveredBridges.forEach { found ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelectSourceMode(mode) }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.Top
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.dp, InkLine, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RadioButton(
-                            selected = settings.sourceMode == mode,
-                            onClick = { onSelectSourceMode(mode) }
-                        )
-                        Column(modifier = Modifier.padding(top = 10.dp)) {
-                            Text(
-                                text = mode.label,
-                                color = TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = mode.description,
-                                color = TextMuted,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp
-                            )
+                        Column(Modifier.weight(1f)) {
+                            Mono(found.label, bold = true, size = 12.sp, spacing = 0.sp)
+                            Mono(found.url, color = FgMuted, size = 10.sp, spacing = 0.sp)
                         }
+                        PillButton(stringResource(R.string.connect_bridge_use), { bridgeUrl = found.url }, primary = false, height = 32.dp)
                     }
                 }
+                AnimatedVisibility(visible = showPair) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MonoField(pairing, { pairing = it }, "quotapulse://bridge?…", secret = false)
+                        PillButton(stringResource(R.string.connect_done), {
+                            if (onApplyBridgePairingUri(pairing)) { pairing = ""; showPair = false }
+                        }, Modifier.fillMaxWidth())
+                    }
+                }
+                MonoField(bridgeUrl, { bridgeUrl = it }, stringResource(R.string.connect_bridge_url), secret = false)
+                MonoField(bridgeToken, { bridgeToken = it }, stringResource(R.string.connect_bridge_token))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton(stringResource(R.string.connect_bridge_test), { onTestBridge(bridgeUrl, bridgeToken) }, Modifier.weight(1f), primary = false, height = 40.dp)
+                    PillButton(stringResource(R.string.connect_save), { onSaveBridge(bridgeUrl, bridgeToken) }, Modifier.weight(1f), height = 40.dp)
+                }
+                if (!bridgeTestResult.isNullOrBlank()) {
+                    Mono(bridgeTestResult, color = FgMuted, size = 10.sp, spacing = 0.sp)
+                }
+                if (settings.bridgeBaseUrl.isNotBlank()) {
+                    Disconnect { onClearBridge(); bridgeUrl = "" }
+                }
             }
         }
 
-        item { Spacer(Modifier.height(12.dp)) }
+        // SOURCE
+        item {
+            Spacer(Modifier.height(22.dp))
+            HorizontalDivider(color = InkLine)
+            Row(modifier = Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Mono(stringResource(R.string.connect_source_label), size = 12.sp, spacing = 0.sp, modifier = Modifier.weight(1f))
+                Segmented(
+                    listOf(
+                        DataSourceMode.AUTO to stringResource(R.string.connect_source_auto),
+                        DataSourceMode.BRIDGE_ONLY to stringResource(R.string.connect_source_pc),
+                        DataSourceMode.DIRECT_ONLY to stringResource(R.string.connect_source_phone)
+                    ),
+                    settings.sourceMode,
+                    onSelectSourceMode
+                )
+            }
+            HorizontalDivider(color = InkLine)
+        }
+
+        item {
+            Spacer(Modifier.height(22.dp))
+            Mono(stringResource(R.string.connect_keystore_note), color = FgMuted, size = 10.sp)
+        }
     }
 }
 
 @Composable
-private fun ConnectionSummaryChip(
+private fun ServiceRow(
     label: String,
     connected: Boolean,
-    accent: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (connected) accent.copy(alpha = 0.14f) else CardSurface,
-        border = BorderStroke(1.dp, if (connected) accent.copy(alpha = 0.55f) else BorderSubtle),
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(if (connected) accent else TextMuted)
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = label,
-                color = if (connected) TextPrimary else TextMuted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun CollapsibleSectionCard(
-    title: String,
-    badgeText: String,
-    badgeColor: Color,
+    needsLogin: Boolean,
     expanded: Boolean,
-    onToggleExpand: () -> Unit,
-    content: @Composable () -> Unit
+    onToggle: () -> Unit,
+    onLogin: () -> Unit,
+    details: @Composable () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = CardSurface),
-        border = BorderStroke(1.dp, BorderSubtle)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleExpand),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    color = TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Mono(
+                text = if (needsLogin) "$label ●" else label,
+                bold = true,
+                size = 12.sp,
+                color = if (needsLogin) Alert else Fg,
+                modifier = Modifier.weight(1f)
+            )
+            when {
+                needsLogin || !connected -> PillButton(
+                    stringResource(R.string.connect_login_btn), onLogin,
+                    primary = needsLogin || !connected, height = 36.dp
                 )
-                PillBadge(text = badgeText, color = badgeColor)
-                Spacer(Modifier.width(4.dp))
-                Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    tint = TextMuted,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            AnimatedVisibility(visible = expanded) {
-                Column(
-                    modifier = Modifier.padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    content()
+                else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Mono(stringResource(R.string.state_on), color = FgMuted, size = 10.sp)
+                    Spacer(Modifier.padding(horizontal = 6.dp))
+                    PillButton(stringResource(R.string.connect_manage_btn), onToggle, primary = false, height = 36.dp)
                 }
             }
         }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier.padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) { details() }
+        }
+        HorizontalDivider(color = InkLine)
     }
 }
 
 @Composable
-fun SectionCard(
-    title: String,
-    badgeText: String? = null,
-    badgeColor: Color = GeminiColor,
-    content: @Composable () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = CardSurface),
-        border = BorderStroke(1.dp, BorderSubtle)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    color = TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                if (!badgeText.isNullOrBlank()) {
-                    PillBadge(text = badgeText, color = badgeColor)
-                }
-            }
-            content()
-        }
-    }
+private fun Disconnect(onClick: () -> Unit) {
+    Mono(
+        text = stringResource(R.string.connect_disconnect),
+        color = Alert,
+        size = 11.sp,
+        bold = true,
+        modifier = Modifier.clickable(onClick = onClick).padding(vertical = 8.dp)
+    )
+}
+
+@Composable
+private fun MonoField(value: String, onChange: (String) -> Unit, label: String, secret: Boolean = true) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Mono(label, color = FgMuted, size = 10.sp) },
+        singleLine = true,
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        textStyle = TextStyle(fontFamily = MonoFont, fontSize = 12.sp, color = Fg),
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = Fg,
+            unfocusedBorderColor = InkLine,
+            cursorColor = Fg
+        ),
+        modifier = Modifier.fillMaxWidth()
+    )
 }

@@ -308,42 +308,35 @@ class ViveCodingService : Service() {
         pausedForScreenOff: Boolean
     ): Notification {
         val now = System.currentTimeMillis()
-        val remMin = max(1L, (endAtEpochMs - now + 59_999L) / 60_000L)
-        val remLabel = formatRemainingMinutes(remMin)
 
         val gptQ = snapshot[ProviderId.CODEX].withAutoResetApplied(now)
         val claudeQ = snapshot[ProviderId.CLAUDE].withAutoResetApplied(now)
         val agyQ = snapshot[ProviderId.ANTIGRAVITY].withAutoResetApplied(now)
 
-        fun fmtPct(w: com.quotapulse.app.data.model.QuotaWindow?): String =
-            w?.displayPercent(mode)?.roundToInt()?.let { "${it}%" } ?: "--"
+        fun fmtNum(w: com.quotapulse.app.data.model.QuotaWindow?): String =
+            w?.displayPercent(mode)?.roundToInt()?.toString() ?: "--"
 
         fun fmtLine(name: String, w5: com.quotapulse.app.data.model.QuotaWindow?, w7: com.quotapulse.app.data.model.QuotaWindow?): String {
-            val r5 = w5?.let { TimeFormatter.formatCountdown(it.resetsAtEpochMs, it.resetText, now) }.orEmpty()
-            val r5Part = if (r5.isNotBlank()) " ($r5)" else ""
-            return "$name  5h ${fmtPct(w5)}$r5Part  ·  7d ${fmtPct(w7)}"
+            val reset = w5?.let { TimeFormatter.formatResetShort(it.resetsAtEpochMs, now) }.orEmpty()
+            val wk = w7?.let { getString(R.string.unit_weekly, it.displayPercent(mode).roundToInt()) }.orEmpty()
+            return listOf("$name ${fmtNum(w5)}", reset, wk).filter { it.isNotBlank() }.joinToString(" · ")
         }
 
-        val gpt5 = fmtPct(gptQ.windowFor(WindowKind.FIVE_HOUR))
-        val claude5 = fmtPct(claudeQ.windowFor(WindowKind.FIVE_HOUR))
-        val gem5 = fmtPct(agyQ.windowFor(WindowKind.FIVE_HOUR, "Gemini"))
+        val gpt5 = fmtNum(gptQ.windowFor(WindowKind.FIVE_HOUR))
+        val claude5 = fmtNum(claudeQ.windowFor(WindowKind.FIVE_HOUR))
+        val gem5 = fmtNum(agyQ.windowFor(WindowKind.FIVE_HOUR, "Gemini") ?: agyQ.windowFor(WindowKind.FIVE_HOUR))
 
         val expandedBody = buildString {
             appendLine(fmtLine("GPT", gptQ.windowFor(WindowKind.FIVE_HOUR), gptQ.windowFor(WindowKind.WEEKLY)))
-            appendLine(fmtLine("Claude", claudeQ.windowFor(WindowKind.FIVE_HOUR), claudeQ.windowFor(WindowKind.WEEKLY)))
-            append(fmtLine("Gemini", agyQ.windowFor(WindowKind.FIVE_HOUR, "Gemini"), agyQ.windowFor(WindowKind.WEEKLY, "Gemini")))
-            if (pausedForScreenOff) {
-                append("\n(화면 꺼짐 절전 대기 중)")
-            }
+            appendLine(fmtLine("CLAUDE", claudeQ.windowFor(WindowKind.FIVE_HOUR), claudeQ.windowFor(WindowKind.WEEKLY)))
+            append(fmtLine("GEMINI", agyQ.windowFor(WindowKind.FIVE_HOUR, "Gemini"), agyQ.windowFor(WindowKind.WEEKLY, "Gemini")))
         }
 
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        // Tapping the ongoing notification opens the landscape standby screen.
         val openPi = PendingIntent.getActivity(
             this,
             6001,
-            openIntent,
+            com.quotapulse.app.ui.standby.ViveStandbyActivity.createIntent(this),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -368,19 +361,20 @@ class ViveCodingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val statusSuffix = if (pausedForScreenOff) "절전 대기" else "${intervalMinutes}분마다 갱신"
+        val clock = TimeFormatter.formatViveClock(endAtEpochMs - now)
+        val title = getString(R.string.notif_vive_title, if (pausedForScreenOff) "$clock · SLEEP" else clock)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tile_vive)
-            .setContentTitle("Vibe 코딩 · $remLabel 남음 ($statusSuffix)")
-            .setContentText("5h 기준  GPT $gpt5  ·  Claude $claude5  ·  Gemini $gem5")
+            .setContentTitle(title)
+            .setContentText(getString(R.string.notif_vive_body, gpt5, claude5, gem5))
             .setStyle(NotificationCompat.BigTextStyle().bigText(expandedBody))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(openPi)
-            .addAction(0, "지금 갱신", refreshPi)
-            .addAction(0, "+1시간", extendPi)
-            .addAction(0, "중지", stopPi)
+            .addAction(0, getString(R.string.notif_vive_action_refresh), refreshPi)
+            .addAction(0, getString(R.string.notif_vive_action_extend), extendPi)
+            .addAction(0, getString(R.string.notif_vive_action_stop), stopPi)
             .build()
     }
 
