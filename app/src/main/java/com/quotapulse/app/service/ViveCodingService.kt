@@ -21,6 +21,7 @@ import com.quotapulse.app.R
 import com.quotapulse.app.data.model.DisplayMetricMode
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.QuotaSnapshot
+import com.quotapulse.app.data.model.TimeFormatter
 import com.quotapulse.app.data.model.WindowKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -161,8 +162,6 @@ class ViveCodingService : Service() {
         endAtEpochMs: Long
     ): Notification {
         val now = System.currentTimeMillis()
-        val remMin = max(1L, (endAtEpochMs - now + 59_999L) / 60_000L)
-        val remLabel = formatRemainingMinutes(remMin)
 
         val gpt5 = snapshot[ProviderId.CODEX].withAutoResetApplied(now)
             .windowFor(WindowKind.FIVE_HOUR)?.displayPercent(mode)?.roundToInt()?.let { "${it}%" } ?: "--"
@@ -201,16 +200,24 @@ class ViveCodingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val standbyPi = PendingIntent.getActivity(
+            this,
+            6004,
+            com.quotapulse.app.ui.standby.ViveStandbyActivity.createIntent(this),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tile_vive)
-            .setContentTitle("Vive 코딩 모드 · $remLabel 남음 (1분마다 갱신)")
-            .setContentText("5h 기준  GPT $gpt5  ·  Claude $claude5  ·  Gemini $gem5")
+            .setContentTitle(getString(R.string.notif_vive_title, TimeFormatter.formatViveClock(endAtEpochMs - now)))
+            .setContentText(getString(R.string.notif_vive_body, gpt5.trimEnd('%'), claude5.trimEnd('%'), gem5.trimEnd('%')))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(openPi)
-            .addAction(0, "지금 갱신", refreshPi)
-            .addAction(0, "중지", stopPi)
+            .addAction(0, getString(R.string.notif_vive_action_standby), standbyPi)
+            .addAction(0, getString(R.string.notif_vive_action_refresh), refreshPi)
+            .addAction(0, getString(R.string.notif_vive_action_stop), stopPi)
             .build()
     }
 

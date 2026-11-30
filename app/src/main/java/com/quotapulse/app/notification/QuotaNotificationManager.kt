@@ -14,7 +14,10 @@ import androidx.core.content.ContextCompat
 import com.quotapulse.app.MainActivity
 import com.quotapulse.app.R
 import com.quotapulse.app.data.model.AppSettings
+import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.QuotaSnapshot
+import com.quotapulse.app.data.model.TimeFormatter
+import com.quotapulse.app.data.model.WindowKind
 import com.quotapulse.app.data.storage.QuotaStore
 import kotlin.math.roundToInt
 
@@ -25,25 +28,17 @@ class QuotaNotificationManager(
 
     fun ensureChannels() {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
-        val resetChannel = NotificationChannel(
-            CHANNEL_RESET,
-            context.getString(R.string.notif_channel_reset_name),
+        // v1.6: one alert channel replaces the old reset / threshold pair.
+        manager.deleteNotificationChannel(LEGACY_CHANNEL_RESET)
+        manager.deleteNotificationChannel(LEGACY_CHANNEL_THRESHOLD)
+        val alertChannel = NotificationChannel(
+            CHANNEL_ALERT,
+            context.getString(R.string.notif_channel_alert_name),
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = context.getString(R.string.notif_channel_reset_desc)
+            description = context.getString(R.string.notif_channel_alert_desc)
         }
-
-        val thresholdChannel = NotificationChannel(
-            CHANNEL_THRESHOLD,
-            context.getString(R.string.notif_channel_threshold_name),
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = context.getString(R.string.notif_channel_threshold_desc)
-        }
-
-        manager.createNotificationChannel(resetChannel)
-        manager.createNotificationChannel(thresholdChannel)
+        manager.createNotificationChannel(alertChannel)
     }
 
     fun hasNotificationPermission(): Boolean {
@@ -82,10 +77,10 @@ class QuotaNotificationManager(
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL_RESET)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ALERT)
             .setSmallIcon(R.drawable.ic_notif_quota)
-            .setContentTitle("QuotaPulse 알림 테스트")
-            .setContentText("한도 리셋 완료 및 임계치 도달 알림이 정상적으로 설정되었습니다.")
+            .setContentTitle(context.getString(R.string.notif_reset_title))
+            .setContentText(context.getString(R.string.notif_reset_body, "GPT", context.getString(R.string.unit_5h)))
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
@@ -104,23 +99,23 @@ class QuotaNotificationManager(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val channelId: String
+        val service = serviceName(event)
+        val window = if (event.kind == WindowKind.WEEKLY) "WK" else context.getString(R.string.unit_5h)
+        val channelId = CHANNEL_ALERT
         val title: String
         val body: String
-
         when (event.type) {
             AlertType.RESET_COMPLETED -> {
-                channelId = CHANNEL_RESET
-                val rem = (100.0 - event.usedPercent).coerceIn(0.0, 100.0).roundToInt()
-                title = "${event.provider.displayName} 한도 리셋 완료"
-                body = "${event.windowLabel} 한도가 복구되었습니다 (${rem}% 남음)."
+                title = context.getString(R.string.notif_reset_title)
+                body = context.getString(R.string.notif_reset_body, service, window)
             }
             AlertType.THRESHOLD_REACHED -> {
-                channelId = CHANNEL_THRESHOLD
-                val used = event.usedPercent.roundToInt()
-                val rem = (100 - used).coerceIn(0, 100)
-                title = "${event.provider.displayName} 한도 주의 (${used}% 사용)"
-                body = "${event.windowLabel} 한도가 ${used}%에 도달했습니다 (${rem}% 남음)."
+                val rem = (100.0 - event.usedPercent).coerceIn(0.0, 100.0).roundToInt()
+                title = context.getString(R.string.notif_low_title)
+                body = context.getString(
+                    R.string.notif_low_body, service, window, rem,
+                    TimeFormatter.formatResetShort(event.resetsAtEpochMs)
+                ).trimEnd(' ', '/')
             }
         }
 
@@ -128,7 +123,6 @@ class QuotaNotificationManager(
             .setSmallIcon(R.drawable.ic_notif_quota)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
@@ -136,8 +130,19 @@ class QuotaNotificationManager(
         NotificationManagerCompat.from(context).notify(event.key.hashCode(), notification)
     }
 
+    private fun serviceName(event: QuotaAlertEvent): String = when (event.provider) {
+        ProviderId.CODEX -> "GPT"
+        ProviderId.CLAUDE -> "CLAUDE"
+        ProviderId.ANTIGRAVITY -> when {
+            event.group.equals("Gemini", ignoreCase = true) -> "AGY GEMINI"
+            event.group != null -> "AGY C/GPT"
+            else -> "AGY"
+        }
+    }
+
     companion object {
-        const val CHANNEL_RESET = "quotapulse_reset_alerts"
-        const val CHANNEL_THRESHOLD = "quotapulse_threshold_alerts"
+        const val CHANNEL_ALERT = "quotapulse_alerts"
+        private const val LEGACY_CHANNEL_RESET = "quotapulse_reset_alerts"
+        private const val LEGACY_CHANNEL_THRESHOLD = "quotapulse_threshold_alerts"
     }
 }

@@ -1,6 +1,6 @@
 package com.quotapulse.app.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,31 +9,43 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.quotapulse.app.R
 import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.DisplayMetricMode
-import com.quotapulse.app.ui.theme.BorderSubtle
-import com.quotapulse.app.ui.theme.CodexColor
-import com.quotapulse.app.ui.theme.GeminiColor
-import com.quotapulse.app.ui.theme.IndigoColor
-import com.quotapulse.app.ui.theme.TextMuted
-import com.quotapulse.app.ui.theme.TextPrimary
-import com.quotapulse.app.ui.theme.TextSecondary
-import com.quotapulse.app.ui.theme.WarnColor
+import com.quotapulse.app.data.model.TimeFormatter
+import com.quotapulse.app.ui.components.DotNumber
+import com.quotapulse.app.ui.components.DotSwitch
+import com.quotapulse.app.ui.components.Mono
+import com.quotapulse.app.ui.components.PillButton
+import com.quotapulse.app.ui.components.Segmented
+import com.quotapulse.app.ui.theme.Alert
+import com.quotapulse.app.ui.theme.Fg
+import com.quotapulse.app.ui.theme.FgMuted
+import com.quotapulse.app.ui.theme.InkLine
+import com.quotapulse.app.ui.theme.InkTrack
+import com.quotapulse.app.ui.theme.Paper
+import com.quotapulse.app.ui.theme.PaperText
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -43,10 +55,12 @@ fun PreferencesScreen(
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onToggleViveCoding: () -> Unit,
+    onOpenStandby: () -> Unit,
     onAddViveQuickTile: () -> Unit,
     onDisplayMetricChange: (DisplayMetricMode) -> Unit,
     onSplitAntigravityChange: (Boolean) -> Unit,
     onRefreshIntervalChange: (Int) -> Unit,
+    onWidgetDarkChange: (Boolean) -> Unit,
     onNotifyResetChange: (Boolean) -> Unit,
     onNotifyThresholdChange: (Boolean) -> Unit,
     onThresholdPercentChange: (Int) -> Unit,
@@ -56,247 +70,166 @@ fun PreferencesScreen(
     onPinSingleWidget: () -> Unit,
     onLoadDemo: () -> Unit
 ) {
-    val nowMs = System.currentTimeMillis()
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(viveEndsAtMs) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
     val viveActive = viveEndsAtMs > nowMs
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 18.dp, bottom = 28.dp)
     ) {
         item {
-            Text(
-                text = "위젯 및 알림 설정",
-                color = TextPrimary,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
-            Text(
-                text = "홈 화면 위젯 레이아웃, Vive 코딩 모드, 백그라운드 동기화, 푸시 알림을 설정합니다.",
-                color = TextMuted,
-                fontSize = 12.sp
-            )
+            Mono(stringResource(R.string.settings_header), bold = true, spacing = 2.sp)
+            Spacer(Modifier.height(22.dp))
         }
 
-        // 0. Vive 코딩 모드 (2시간 · 1분 갱신 + 빠른 설정창 버튼)
+        // VIVE card (paper)
         item {
-            val badge = if (viveActive) {
-                val remMin = ((viveEndsAtMs - nowMs + 59_999L) / 60_000L).coerceAtLeast(1L)
-                "${com.quotapulse.app.service.ViveCodingService.formatRemainingMinutes(remMin)} 남음"
-            } else {
-                "꺼짐"
-            }
-            SectionCard(
-                title = "⚡ Vive 코딩 모드 (2시간 · 1분 갱신)",
-                badgeText = badge,
-                badgeColor = if (viveActive) CodexColor else TextMuted
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Paper)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    text = "상단 빠른 설정창의 'Vive 코딩' 버튼을 누르면 알림을 띄우고 2시간 동안 1분마다 위젯을 자동 업데이트한 뒤 자동 종료됩니다.",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
-                )
-                Button(
-                    onClick = onToggleViveCoding,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (viveActive) WarnColor else CodexColor
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Mono(stringResource(R.string.settings_vive), color = PaperText, bold = true, size = 12.sp)
+                    Spacer(Modifier.width(10.dp))
+                    DotNumber(
+                        text = if (viveActive) TimeFormatter.formatViveClock(viveEndsAtMs - nowMs) else stringResource(R.string.tile_off_sub),
+                        size = 22.sp,
+                        color = PaperText,
+                        modifier = Modifier.weight(1f)
                     )
-                ) {
-                    Text(
-                        text = if (viveActive) "Vive 코딩 모드 중지" else "Vive 코딩 지금 시작 (2시간 · 1분 갱신)",
-                        color = Color(0xFF041C14),
-                        fontWeight = FontWeight.Bold
-                    )
+                    DotSwitch(viveActive, { onToggleViveCoding() }, stringResource(R.string.settings_vive), onPaper = true)
                 }
-                OutlinedButton(
-                    onClick = onAddViveQuickTile,
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, GeminiColor)
-                ) {
-                    Text("상단 빠른 설정창에 'Vive 코딩' 버튼 추가", color = GeminiColor)
-                }
-            }
-        }
-
-        // 1. Add Home Screen Widgets
-        item {
-            SectionCard(title = "홈 화면에 위젯 추가") {
-                Text(
-                    text = "2×1 미니 위젯은 GPT · Claude · Gemini(AGY) 딱 3개만 표시합니다. (왼쪽 이름 탭: 앱 열기 / 오른쪽 게이지 탭: 즉시 새로고침)",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
-                )
-                Button(
-                    onClick = onPinCompactThreeWidget,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = CodexColor)
-                ) {
-                    Text("2×1 미니 위젯 추가 (GPT · Claude · Gemini)", color = Color(0xFF041C14), fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(
-                    onClick = onPinCombinedWidget,
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, GeminiColor)
-                ) {
-                    Text("통합 위젯 (4×3) 홈 화면에 추가", color = GeminiColor)
-                }
-                OutlinedButton(
-                    onClick = onPinSingleWidget,
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, IndigoColor)
-                ) {
-                    Text("개별 컴팩트 위젯 (2×1) 홈 화면에 추가", color = IndigoColor)
-                }
-                OutlinedButton(
-                    onClick = onLoadDemo,
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, BorderSubtle)
-                ) {
-                    Text("샘플 데이터로 위젯 미리보기", color = TextSecondary)
-                }
-            }
-        }
-
-        // 2. Widget Display Preferences
-        item {
-            SectionCard(title = "위젯 표시 방식") {
-                Text("퍼센트 표시 기준", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DisplayMetricMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = settings.displayMetricMode == mode,
-                            onClick = { onDisplayMetricChange(mode) },
-                            label = { Text(mode.label) }
-                        )
-                    }
+                    PillButton(stringResource(R.string.settings_vive_standby), onOpenStandby, Modifier.weight(1f), onPaper = true, height = 40.dp)
+                    PillButton(stringResource(R.string.settings_vive_tile), onAddViveQuickTile, Modifier.weight(1f), primary = false, onPaper = true, height = 40.dp)
                 }
+            }
+            Spacer(Modifier.height(22.dp))
+            HorizontalDivider(color = InkLine)
+        }
 
-                ToggleRow(
-                    title = "Antigravity 모델 그룹 분리 표시",
-                    subtitle = "통합 위젯과 대시보드에서 Gemini와 Claude/GPT의 5시간·주간 한도를 각각 분리해 표시합니다.",
-                    checked = settings.splitAntigravityGroups,
-                    onCheckedChange = onSplitAntigravityChange
+        item {
+            SettingRow(stringResource(R.string.settings_metric)) {
+                Segmented(
+                    listOf(
+                        DisplayMetricMode.REMAINING to stringResource(R.string.metric_remaining),
+                        DisplayMetricMode.USED to stringResource(R.string.metric_used)
+                    ),
+                    settings.displayMetricMode,
+                    onDisplayMetricChange
                 )
+            }
+            SettingRow(stringResource(R.string.settings_refresh)) {
+                Segmented(
+                    listOf(
+                        15 to stringResource(R.string.settings_refresh_15m),
+                        30 to stringResource(R.string.settings_refresh_30m),
+                        60 to stringResource(R.string.settings_refresh_1h),
+                        0 to stringResource(R.string.settings_refresh_off)
+                    ),
+                    settings.refreshIntervalMinutes,
+                    onRefreshIntervalChange
+                )
+            }
+            SettingRow(stringResource(R.string.settings_agy_split)) {
+                DotSwitch(settings.splitAntigravityGroups, onSplitAntigravityChange, stringResource(R.string.settings_agy_split))
+            }
+            SettingRow(stringResource(R.string.settings_widget_theme)) {
+                Segmented(
+                    listOf(
+                        false to stringResource(R.string.settings_widget_light),
+                        true to stringResource(R.string.settings_widget_dark)
+                    ),
+                    settings.widgetDark,
+                    onWidgetDarkChange
+                )
+            }
+            SettingRow(stringResource(R.string.settings_reset_alert)) {
+                DotSwitch(settings.notifyOnReset, onNotifyResetChange, stringResource(R.string.settings_reset_alert))
             }
         }
 
-        // 3. Background Refresh Interval
+        // Low-quota warning + threshold (expressed as remaining %)
         item {
-            SectionCard(title = "백그라운드 자동 갱신 주기") {
-                Text(
-                    text = "WorkManager가 설정된 주기마다 한도를 조회하고 위젯과 알림을 갱신합니다. (위젯 우측 상단 버튼으로 언제든 수동 새로고침 가능)",
-                    color = TextMuted,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
-                val intervals = listOf(15 to "15분", 30 to "30분", 60 to "1시간", 0 to "수동 전용")
+            SettingRow(stringResource(R.string.settings_low_alert), divider = !settings.notifyOnThreshold) {
+                DotSwitch(settings.notifyOnThreshold, onNotifyThresholdChange, stringResource(R.string.settings_low_alert))
+            }
+            if (settings.notifyOnThreshold) {
+                var remaining by remember(settings.thresholdUsedPercent) {
+                    mutableFloatStateOf((100 - settings.thresholdUsedPercent).toFloat())
+                }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    intervals.forEach { (minutes, label) ->
-                        FilterChip(
-                            selected = settings.refreshIntervalMinutes == minutes,
-                            onClick = { onRefreshIntervalChange(minutes) },
-                            label = { Text(label, fontSize = 12.sp) }
-                        )
-                    }
+                    Slider(
+                        value = remaining,
+                        onValueChange = { remaining = it },
+                        onValueChangeFinished = { onThresholdPercentChange(100 - remaining.roundToInt()) },
+                        valueRange = 5f..50f,
+                        steps = 8,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Fg,
+                            activeTrackColor = Alert,
+                            inactiveTrackColor = InkTrack,
+                            activeTickColor = Alert,
+                            inactiveTickColor = InkTrack
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    DotNumber(remaining.roundToInt().toString(), 22.sp, color = Alert)
                 }
+                HorizontalDivider(color = InkLine)
             }
         }
 
-        // 4. Notifications
+        // Widgets
         item {
-            SectionCard(
-                title = "한도 알림 설정",
-                badgeText = if (hasNotificationPermission) "권한 허용됨" else "권한 필요",
-                badgeColor = if (hasNotificationPermission) CodexColor else WarnColor
-            ) {
-                if (!hasNotificationPermission) {
-                    Button(
-                        onClick = onRequestNotificationPermission,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = WarnColor)
-                    ) {
-                        Text("알림 권한 허용하기", color = Color(0xFF1F1202), fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                ToggleRow(
-                    title = "한도 리셋 완료 알림",
-                    subtitle = "5시간 또는 주간 한도가 100%로 복구되었을 때 푸시 알림을 보냅니다.",
-                    checked = settings.notifyOnReset,
-                    onCheckedChange = onNotifyResetChange
-                )
-
-                ToggleRow(
-                    title = "임계치 도달 경고 알림",
-                    subtitle = "사용량이 설정한 기준(%) 이상에 도달하면 1회 경고 알림을 보냅니다.",
-                    checked = settings.notifyOnThreshold,
-                    onCheckedChange = onNotifyThresholdChange
-                )
-
-                if (settings.notifyOnThreshold) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("경고 임계치 (사용량 기준)", color = TextSecondary, fontSize = 13.sp)
-                            Text(
-                                text = "${settings.thresholdUsedPercent}% 사용 (남은 한도 ${100 - settings.thresholdUsedPercent}%)",
-                                color = WarnColor,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Slider(
-                            value = settings.thresholdUsedPercent.toFloat(),
-                            onValueChange = { v ->
-                                val stepped = ((v / 5f).roundToInt() * 5).coerceIn(50, 95)
-                                onThresholdPercentChange(stepped)
-                            },
-                            valueRange = 50f..95f,
-                            steps = 8
-                        )
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onSendTestNotification,
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, BorderSubtle)
-                ) {
-                    Text("테스트 알림 발송", color = TextPrimary)
-                }
+            Spacer(Modifier.height(22.dp))
+            Mono(stringResource(R.string.settings_add_widget), color = FgMuted, size = 10.sp)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(stringResource(R.string.settings_widget_all), onPinCombinedWidget, Modifier.weight(1f), primary = false, height = 40.dp)
+                PillButton(stringResource(R.string.settings_widget_mini), onPinCompactThreeWidget, Modifier.weight(1f), primary = false, height = 40.dp)
+                PillButton(stringResource(R.string.settings_widget_single), onPinSingleWidget, Modifier.weight(1f), primary = false, height = 40.dp)
             }
         }
 
-        item { Spacer(Modifier.height(12.dp)) }
+        // Misc
+        item {
+            Spacer(Modifier.height(22.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!hasNotificationPermission) {
+                    PillButton(stringResource(R.string.settings_notif_perm), onRequestNotificationPermission, Modifier.weight(1f), height = 40.dp)
+                }
+                PillButton(stringResource(R.string.settings_test_notif), onSendTestNotification, Modifier.weight(1f), primary = false, height = 40.dp)
+                PillButton(stringResource(R.string.onboard_sample), onLoadDemo, Modifier.weight(1f), primary = false, height = 40.dp)
+            }
+        }
     }
 }
 
 @Composable
-private fun ToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
+private fun SettingRow(label: String, divider: Boolean = true, control: @Composable () -> Unit) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Mono(label, size = 12.sp, spacing = 0.sp, modifier = Modifier.weight(1f))
+            control()
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
+        if (divider) HorizontalDivider(color = InkLine)
     }
 }

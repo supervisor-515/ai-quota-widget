@@ -250,4 +250,104 @@ class QuotaParsersTest {
         assertEquals(100.0, cg7d.remainingPercent, 0.01)
         assertEquals(100.0, cg5h.remainingPercent, 0.01)
     }
+
+    @Test
+    fun parseAntigravityWebPageText_capturesResetWhenPercentAppearsBeforeDescription() {
+        val pageText = """
+            Gemini Models
+            Weekly Limit Remaining
+            73%
+            Refreshes in 5 days, 8 hours.
+            Five Hour Limit Remaining
+            79%
+            Refreshes in 2 hours, 47 minutes.
+            Claude and GPT models
+            Weekly Limit Remaining
+            60%
+            Resets in 3d 4h
+            Five Hour Limit Remaining
+            40%
+            Resets in 1h 15m
+        """.trimIndent()
+
+        val now = 1_790_000_000_000L
+        val quota = QuotaParsers.parseAntigravityWebPageText(pageText, nowEpochMs = now)
+        assertNotNull(quota)
+
+        assertEquals(now + (5L * 24 + 8L) * 3_600_000L, quota!!.windowFor(WindowKind.WEEKLY, "Gemini")!!.resetsAtEpochMs)
+        assertEquals(now + (2L * 60 + 47L) * 60_000L, quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!.resetsAtEpochMs)
+        assertEquals(now + (3L * 24 + 4L) * 3_600_000L, quota.windowFor(WindowKind.WEEKLY, "Claude/GPT")!!.resetsAtEpochMs)
+        assertEquals(now + (1L * 60 + 15L) * 60_000L, quota.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT")!!.resetsAtEpochMs)
+    }
+
+    @Test
+    fun parseAntigravityWebPageText_singleLineProseParagraphsDoNotSwallowResetTimes() {
+        // Real browser innerText does NOT wrap <p> tags with newlines — the whole sentence is one line!
+        val pageText = """
+            Plan
+            Your plan: Google AI Pro
+            Gemini Models
+            Weekly Limit Remaining
+            You have used some of your weekly limit, it will fully refresh in 5 days, 8 hours.
+            73%
+            Five Hour Limit Remaining
+            You have used some of your 5-hour limit, it will fully refresh in 2 hours, 47 minutes.
+            79%
+            Claude and GPT models
+            Weekly Limit Remaining
+            100%
+            Five Hour Limit Remaining
+            100%
+        """.trimIndent()
+
+        val now = 1_790_000_000_000L
+        val quota = QuotaParsers.parseAntigravityWebPageText(pageText, nowEpochMs = now)
+        assertNotNull(quota)
+
+        assertEquals(now + (5L * 24 + 8L) * 3_600_000L, quota!!.windowFor(WindowKind.WEEKLY, "Gemini")!!.resetsAtEpochMs)
+        assertEquals(now + (2L * 60 + 47L) * 60_000L, quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!.resetsAtEpochMs)
+    }
+
+    @Test
+    fun parseAntigravityWebPageText_parsesKoreanAndAbsoluteResetTimes() {
+        val pageText = """
+            내 플랜: Google AI Pro
+            Gemini 모델
+            주간 한도 남음
+            70%
+            주간 한도의 일부를 사용했으며 5일 8시간 후에 완전히 초기화됩니다.
+            5시간 한도 남음
+            5시간 한도의 일부를 사용했으며 2시간 47분 후에 새로고침됩니다.
+            85%
+            Claude 및 GPT 모델
+            주간 한도 남음
+            50%
+            12월 4일 오후 3:00에 초기화
+            5시간 한도 남음
+            90%
+            Refreshes at 5:30 PM
+        """.trimIndent()
+
+        val zone = java.time.ZoneId.of("Asia/Seoul")
+        val now = java.time.ZonedDateTime.of(2026, 11, 29, 14, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val quota = QuotaParsers.parseAntigravityWebPageText(pageText, nowEpochMs = now, zoneId = zone)
+        assertNotNull(quota)
+        assertEquals("Google AI Pro", quota!!.planLabel)
+
+        val g7 = quota.windowFor(WindowKind.WEEKLY, "Gemini")!!
+        val g5 = quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!
+        val cg7 = quota.windowFor(WindowKind.WEEKLY, "Claude/GPT")!!
+        val cg5 = quota.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT")!!
+
+        assertEquals(now + (5L * 24 + 8L) * 3_600_000L, g7.resetsAtEpochMs)
+        assertEquals(now + (2L * 60 + 47L) * 60_000L, g5.resetsAtEpochMs)
+        assertEquals(
+            java.time.ZonedDateTime.of(2026, 12, 4, 15, 0, 0, 0, zone).toInstant().toEpochMilli(),
+            cg7.resetsAtEpochMs
+        )
+        assertEquals(
+            java.time.ZonedDateTime.of(2026, 11, 29, 17, 30, 0, 0, zone).toInstant().toEpochMilli(),
+            cg5.resetsAtEpochMs
+        )
+    }
 }

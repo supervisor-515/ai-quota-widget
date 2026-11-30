@@ -3,7 +3,6 @@ package com.quotapulse.app.service
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import kotlin.math.max
 
 /**
  * Android Quick Settings Tile ("Vive 코딩"):
@@ -33,14 +32,13 @@ class ViveCodingTileService : TileService() {
         val now = System.currentTimeMillis()
         val active = endAt > now
 
-        tile.label = "Vive 코딩"
+        tile.label = getString(com.quotapulse.app.R.string.tile_title)
         tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = if (active) {
-                val remMin = max(1L, (endAt - now + 59_999L) / 60_000L)
-                "${ViveCodingService.formatRemainingMinutes(remMin)} 남음"
+                getString(com.quotapulse.app.R.string.tile_on_sub, com.quotapulse.app.data.model.TimeFormatter.formatViveClock(endAt - now))
             } else {
-                "2시간 · 1분 갱신"
+                getString(com.quotapulse.app.R.string.tile_off_sub)
             }
         }
         tile.updateTile()

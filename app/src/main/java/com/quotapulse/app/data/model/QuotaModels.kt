@@ -29,25 +29,9 @@ enum class ProviderStatus {
 }
 
 @Serializable
-enum class DataSourceMode(val label: String, val description: String) {
-    AUTO(
-        "하이브리드 자동 (추천)",
-        "PC 브릿지가 연결되면 3개 모두 브릿지에서 가져오고, 실패 시 Codex/Claude는 폰 단독 조회로 폴백합니다."
-    ),
-    BRIDGE_ONLY(
-        "PC 브릿지 전용",
-        "CodexBar serve 또는 경량 PC 브릿지에서만 3개 서비스 한도를 가져옵니다."
-    ),
-    DIRECT_ONLY(
-        "폰 단독 전용",
-        "Codex와 Claude Code를 폰에서 직접 조회합니다. (Antigravity는 ToS 준수를 위해 PC 브릿지 연동 필요)"
-    )
-}
-
-@Serializable
 enum class DisplayMetricMode(val label: String) {
-    REMAINING("남은 한도 (%)"),
-    USED("사용량 (%)")
+    REMAINING("남은 %"),
+    USED("쓴 %")
 }
 
 @Serializable
@@ -57,11 +41,11 @@ enum class SingleWidgetTarget(
     val provider: ProviderId,
     val groupFilter: String? = null
 ) {
-    CODEX("Codex (5h · 주간)", "● Codex", ProviderId.CODEX, null),
-    CLAUDE("Claude Code (5h · 주간)", "● Claude", ProviderId.CLAUDE, null),
-    ANTIGRAVITY_COMBINED("Antigravity 통합 (가장 낮은 잔여율)", "● Antigravity", ProviderId.ANTIGRAVITY, null),
-    ANTIGRAVITY_GEMINI("Antigravity · Gemini 그룹", "● AGY · Gemini", ProviderId.ANTIGRAVITY, "Gemini"),
-    ANTIGRAVITY_CLAUDE_GPT("Antigravity · Claude/GPT 그룹", "● AGY · C/GPT", ProviderId.ANTIGRAVITY, "Claude/GPT")
+    CODEX("GPT", "GPT", ProviderId.CODEX, null),
+    CLAUDE("CLAUDE", "CLAUDE", ProviderId.CLAUDE, null),
+    ANTIGRAVITY_COMBINED("AGY", "AGY", ProviderId.ANTIGRAVITY, null),
+    ANTIGRAVITY_GEMINI("AGY GEMINI", "AGY GEMINI", ProviderId.ANTIGRAVITY, "Gemini"),
+    ANTIGRAVITY_CLAUDE_GPT("AGY C/GPT", "AGY C/GPT", ProviderId.ANTIGRAVITY, "Claude/GPT")
 }
 
 @Serializable
@@ -87,12 +71,12 @@ data class QuotaWindow(
         }
 
     /**
-     * When offline/PC-off and resetsAt has already passed, project the window as reset (0% used / 100% remaining).
+     * When offline and resetsAt has already passed, project the window as reset (0% used / 100% remaining).
      */
     fun withAutoResetApplied(nowEpochMs: Long = System.currentTimeMillis()): QuotaWindow {
         val resetAt = resetsAtEpochMs ?: return this
         return if (nowEpochMs >= resetAt && clampedUsedPercent > 0.0) {
-            copy(usedPercent = 0.0, resetText = "리셋됨")
+            copy(usedPercent = 0.0, resetText = "초기화됨")
         } else {
             this
         }
@@ -158,14 +142,13 @@ data class QuotaSnapshot(
 
 @Serializable
 data class AppSettings(
-    val sourceMode: DataSourceMode = DataSourceMode.AUTO,
     val displayMetricMode: DisplayMetricMode = DisplayMetricMode.REMAINING,
     val splitAntigravityGroups: Boolean = true,
     val refreshIntervalMinutes: Int = 30, // 0 = manual only, 15, 30, 60
     val notifyOnReset: Boolean = true,
     val notifyOnThreshold: Boolean = true,
     val thresholdUsedPercent: Int = 80,
-    val bridgeBaseUrl: String = ""
+    val widgetDark: Boolean = false
 )
 
 @Serializable

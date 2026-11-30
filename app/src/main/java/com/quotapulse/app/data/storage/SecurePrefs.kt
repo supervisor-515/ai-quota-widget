@@ -13,8 +13,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Hardware-backed Android Keystore (AES-256-GCM) encrypted storage for OAuth tokens,
- * web session cookies, and PC bridge bearer tokens. Zero external crypto dependencies.
+ * Hardware-backed Android Keystore (AES-256-GCM) encrypted storage for OAuth tokens
+ * and web session cookies. Zero external crypto dependencies.
  */
 class SecurePrefs(context: Context) {
 
@@ -98,7 +98,6 @@ class SecurePrefs(context: Context) {
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val PREF_NAME = "quotapulse_secure_secrets"
 
-        const val KEY_BRIDGE_TOKEN = "bridge_bearer_token"
         const val KEY_CODEX_COOKIE = "codex_web_cookie"
         const val KEY_CODEX_ACCESS_TOKEN = "codex_access_token"
         const val KEY_CODEX_REFRESH_TOKEN = "codex_refresh_token"
