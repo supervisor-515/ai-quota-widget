@@ -15,6 +15,7 @@ import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderQuota
 import com.quotapulse.app.data.model.ProviderStatus
 import com.quotapulse.app.data.model.QuotaWindow
+import com.quotapulse.app.data.model.SingleWidgetTarget
 import com.quotapulse.app.data.model.TimeFormatter
 import com.quotapulse.app.data.model.WindowKind
 import com.quotapulse.app.worker.QuotaRefreshWorker
@@ -51,9 +52,23 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
             val snapshot = app.store.loadSnapshot()
             val settings = app.store.loadSettings()
             val mode = settings.displayMetricMode
+            val palette = WidgetBarRenderer.resolvePalette(context, settings)
             val now = System.currentTimeMillis()
 
             val views = RemoteViews(context.packageName, R.layout.widget_all_quota)
+
+            // Apply theme & opacity
+            views.setImageViewResource(R.id.iv_widget_bg, palette.cardBgRes)
+            views.setInt(R.id.iv_widget_bg, "setImageAlpha", palette.bgAlpha)
+            views.setTextColor(R.id.tv_widget_title, palette.titleColor)
+            views.setTextColor(R.id.tv_widget_mode, palette.textSecondary)
+            views.setTextColor(R.id.tv_widget_updated, palette.textMuted)
+            views.setInt(R.id.btn_widget_refresh, "setBackgroundResource", palette.btnBgRes)
+            views.setInt(R.id.btn_widget_refresh, "setColorFilter", palette.iconTint)
+
+            listOf(R.id.row_codex, R.id.row_claude, R.id.row_agy_primary, R.id.row_agy_secondary).forEach { rowId ->
+                views.setInt(rowId, "setBackgroundResource", palette.rowBgRes)
+            }
 
             // Header
             val modeLabel = if (mode == DisplayMetricMode.REMAINING) "남은 한도" else "사용량"
@@ -106,7 +121,8 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
                 meta = formatMeta(codex),
                 w5h = codex.windowFor(WindowKind.FIVE_HOUR),
                 w7d = codex.windowFor(WindowKind.WEEKLY),
-                brandColor = WidgetBarRenderer.COLOR_CODEX,
+                brandColor = WidgetBarRenderer.resolveBrandColor(SingleWidgetTarget.CODEX, palette.isLight),
+                palette = palette,
                 mode = mode,
                 nowMs = now
             )
@@ -127,13 +143,16 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
                 meta = formatMeta(claude),
                 w5h = claude.windowFor(WindowKind.FIVE_HOUR),
                 w7d = claude.windowFor(WindowKind.WEEKLY),
-                brandColor = WidgetBarRenderer.COLOR_CLAUDE,
+                brandColor = WidgetBarRenderer.resolveBrandColor(SingleWidgetTarget.CLAUDE, palette.isLight),
+                palette = palette,
                 mode = mode,
                 nowMs = now
             )
 
             // Row 3 & 4: Antigravity (split Gemini + Claude/GPT or combined)
             val agy = snapshot[ProviderId.ANTIGRAVITY].withAutoResetApplied(now)
+            val agyGemColor = WidgetBarRenderer.resolveBrandColor(SingleWidgetTarget.ANTIGRAVITY_GEMINI, palette.isLight)
+            val agyCgColor = WidgetBarRenderer.resolveBrandColor(SingleWidgetTarget.ANTIGRAVITY_CLAUDE_GPT, palette.isLight)
             if (settings.splitAntigravityGroups) {
                 views.setViewVisibility(R.id.row_agy_secondary, View.VISIBLE)
                 bindRow(
@@ -150,7 +169,8 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
                     meta = formatMeta(agy),
                     w5h = agy.windowFor(WindowKind.FIVE_HOUR, "Gemini"),
                     w7d = agy.windowFor(WindowKind.WEEKLY, "Gemini"),
-                    brandColor = WidgetBarRenderer.COLOR_AGY_GEMINI,
+                    brandColor = agyGemColor,
+                    palette = palette,
                     mode = mode,
                     nowMs = now
                 )
@@ -168,7 +188,8 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
                     meta = if (agy.status == ProviderStatus.OK) "분리 표시" else "",
                     w5h = agy.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT"),
                     w7d = agy.windowFor(WindowKind.WEEKLY, "Claude/GPT"),
-                    brandColor = WidgetBarRenderer.COLOR_AGY_CLAUDE_GPT,
+                    brandColor = agyCgColor,
+                    palette = palette,
                     mode = mode,
                     nowMs = now
                 )
@@ -188,7 +209,8 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
                     meta = formatMeta(agy),
                     w5h = agy.windowFor(WindowKind.FIVE_HOUR),
                     w7d = agy.windowFor(WindowKind.WEEKLY),
-                    brandColor = WidgetBarRenderer.COLOR_AGY_GEMINI,
+                    brandColor = agyGemColor,
+                    palette = palette,
                     mode = mode,
                     nowMs = now
                 )
@@ -212,14 +234,17 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
             w5h: QuotaWindow?,
             w7d: QuotaWindow?,
             brandColor: Int,
+            palette: WidgetPalette,
             mode: DisplayMetricMode,
             nowMs: Long
         ) {
             views.setTextViewText(titleId, title)
+            views.setTextColor(titleId, brandColor)
             views.setTextViewText(metaId, meta)
+            views.setTextColor(metaId, palette.textMuted)
 
-            bindMetricCell(views, val5hId, reset5hId, bar5hId, "5h", w5h, brandColor, mode, nowMs)
-            bindMetricCell(views, val7dId, reset7dId, bar7dId, "7d", w7d, brandColor, mode, nowMs)
+            bindMetricCell(views, val5hId, reset5hId, bar5hId, "5h", w5h, brandColor, palette, mode, nowMs)
+            bindMetricCell(views, val7dId, reset7dId, bar7dId, "7d", w7d, brandColor, palette, mode, nowMs)
         }
 
         private fun bindMetricCell(
@@ -230,23 +255,28 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
             prefix: String,
             window: QuotaWindow?,
             brandColor: Int,
+            palette: WidgetPalette,
             mode: DisplayMetricMode,
             nowMs: Long
         ) {
+            views.setTextColor(resetId, palette.textSecondary)
             if (window == null) {
                 views.setTextViewText(valId, "$prefix --%")
-                views.setTextColor(valId, WidgetBarRenderer.COLOR_TEXT_MUTED)
+                views.setTextColor(valId, palette.textMuted)
                 views.setTextViewText(resetId, "")
                 views.setImageViewBitmap(
                     barId,
-                    WidgetBarRenderer.renderBar(null, null, brandColor)
+                    WidgetBarRenderer.renderBar(null, null, brandColor, trackColor = palette.trackColor)
                 )
                 return
             }
 
             val displayPct = window.displayPercent(mode)
             views.setTextViewText(valId, "$prefix ${displayPct.roundToInt()}%")
-            views.setTextColor(valId, WidgetBarRenderer.resolvePercentTextColor(window.clampedUsedPercent))
+            views.setTextColor(
+                valId,
+                WidgetBarRenderer.resolvePercentTextColor(window.clampedUsedPercent, palette.textPrimary, palette.textMuted)
+            )
             views.setTextViewText(
                 resetId,
                 TimeFormatter.formatCountdown(window.resetsAtEpochMs, window.resetText, nowMs)
@@ -256,7 +286,8 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
                 WidgetBarRenderer.renderBar(
                     fillPercent = displayPct,
                     usedPercentForColor = window.clampedUsedPercent,
-                    brandColor = brandColor
+                    brandColor = brandColor,
+                    trackColor = palette.trackColor
                 )
             )
         }

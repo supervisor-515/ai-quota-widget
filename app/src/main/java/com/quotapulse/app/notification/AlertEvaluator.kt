@@ -4,12 +4,15 @@ import com.quotapulse.app.data.model.AlertWindowState
 import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderStatus
+import com.quotapulse.app.data.model.QuotaAnalytics
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.WindowKind
+import java.util.Calendar
 
 enum class AlertType {
     RESET_COMPLETED,
-    THRESHOLD_REACHED
+    THRESHOLD_REACHED,
+    CRITICAL_THRESHOLD_REACHED
 }
 
 data class QuotaAlertEvent(
@@ -28,27 +31,49 @@ data class AlertEvaluationResult(
 /**
  * Pure edge-triggered alert evaluator:
  * - Fires RESET_COMPLETED once when usage drops from >=20% down to <=5% (or resetsAt advances while dropping >=15%).
- * - Fires THRESHOLD_REACHED once when usage crosses >= thresholdUsedPercent, and re-arms once usage drops below (threshold - 5%).
+ * - Fires THRESHOLD_REACHED once when usage crosses >= thresholdUsedPercent, re-arming below (threshold - 5%).
+ * - Fires CRITICAL_THRESHOLD_REACHED once when usage crosses >= criticalThresholdUsedPercent, re-arming below (critical - 5%).
+ * - Respects per-provider toggles, 5h/7d window toggles, and quiet hours schedule.
  */
 object AlertEvaluator {
 
     fun evaluate(
         snapshot: QuotaSnapshot,
         previousStates: Map<String, AlertWindowState>,
-        settings: AppSettings
+        settings: AppSettings,
+        currentHour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+        includeProjectedStale: Boolean = false,
+        nowEpochMs: Long = System.currentTimeMillis()
     ): AlertEvaluationResult {
         if (snapshot.isDemoData) {
             return AlertEvaluationResult(emptyList(), previousStates)
         }
 
+        val inQuietHours = settings.quietHoursEnabled &&
+            QuotaAnalytics.isWithinQuietHours(currentHour, settings.quietStartHour, settings.quietEndHour)
+
         val nextStates = previousStates.toMutableMap()
         val events = mutableListOf<QuotaAlertEvent>()
-        val threshold = settings.thresholdUsedPercent.coerceIn(50, 99).toDouble()
+        val threshold = settings.thresholdUsedPercent.coerceIn(50, 95).toDouble()
+        val critical = settings.criticalThresholdUsedPercent
+            .coerceIn((threshold.toInt() + 5).coerceAtMost(99), 99)
+            .toDouble()
 
-        for ((providerId, quota) in snapshot.providers) {
-            if (quota.status != ProviderStatus.OK) continue
+        for ((providerId, rawQuota) in snapshot.providers) {
+            val isEligibleStatus = rawQuota.status == ProviderStatus.OK ||
+                (includeProjectedStale && rawQuota.status == ProviderStatus.STALE)
+            if (!isEligibleStatus) continue
+
+            val quota = if (includeProjectedStale) rawQuota.withAutoResetApplied(nowEpochMs) else rawQuota
+            val providerEnabled = providerId in settings.notifyProviders
+
             for (window in quota.windows) {
                 if (window.kind != WindowKind.FIVE_HOUR && window.kind != WindowKind.WEEKLY) continue
+                val windowEnabled = when (window.kind) {
+                    WindowKind.FIVE_HOUR -> settings.notifyFiveHour
+                    WindowKind.WEEKLY -> settings.notifyWeekly
+                    WindowKind.OTHER -> false
+                }
                 val stateKey = "${providerId.name}:${window.id}"
                 val prev = previousStates[stateKey]
                 val currentUsed = window.clampedUsedPercent
@@ -58,12 +83,21 @@ object AlertEvaluator {
                     nextStates[stateKey] = AlertWindowState(
                         lastUsedPercent = currentUsed,
                         thresholdFired = currentUsed >= threshold,
+                        criticalFired = currentUsed >= critical,
                         lastResetsAtEpochMs = window.resetsAtEpochMs
                     )
                     continue
                 }
 
                 var thresholdFired = prev.thresholdFired
+                var criticalFired = prev.criticalFired
+                val canEmit = providerEnabled && windowEnabled && !inQuietHours
+
+                val fullLabel = if (window.group != null && !window.label.contains(window.group, ignoreCase = true)) {
+                    "${window.group} ${window.label}"
+                } else {
+                    window.label
+                }
 
                 // 1) Detect quota reset completion
                 val droppedToFresh = prev.lastUsedPercent >= 20.0 && currentUsed <= 5.0
@@ -74,12 +108,8 @@ object AlertEvaluator {
 
                 if (droppedToFresh || resetTimestampAdvanced) {
                     thresholdFired = false
-                    if (settings.notifyOnReset) {
-                        val fullLabel = if (window.group != null && !window.label.contains(window.group, ignoreCase = true)) {
-                            "${window.group} ${window.label}"
-                        } else {
-                            window.label
-                        }
+                    criticalFired = false
+                    if (canEmit && settings.notifyOnReset) {
                         events.add(
                             QuotaAlertEvent(
                                 key = "$stateKey:reset",
@@ -92,15 +122,33 @@ object AlertEvaluator {
                     }
                 }
 
-                // 2) Detect threshold crossing (edge-triggered with hysteresis)
-                if (currentUsed >= threshold && !thresholdFired) {
+                // 2) Detect critical threshold crossing (2nd urgent tier)
+                val firedCriticalThisStep = if (settings.notifyOnCritical && currentUsed >= critical && !criticalFired) {
+                    criticalFired = true
+                    thresholdFired = true // avoid double-firing both warning & critical at the exact same sync
+                    if (canEmit) {
+                        events.add(
+                            QuotaAlertEvent(
+                                key = "$stateKey:critical",
+                                provider = providerId,
+                                windowLabel = fullLabel,
+                                type = AlertType.CRITICAL_THRESHOLD_REACHED,
+                                usedPercent = currentUsed
+                            )
+                        )
+                    }
+                    true
+                } else {
+                    if (currentUsed <= (critical - 5.0)) {
+                        criticalFired = false
+                    }
+                    false
+                }
+
+                // 3) Detect warning threshold crossing (1st tier)
+                if (!firedCriticalThisStep && currentUsed >= threshold && !thresholdFired) {
                     thresholdFired = true
-                    if (settings.notifyOnThreshold) {
-                        val fullLabel = if (window.group != null && !window.label.contains(window.group, ignoreCase = true)) {
-                            "${window.group} ${window.label}"
-                        } else {
-                            window.label
-                        }
+                    if (canEmit && settings.notifyOnThreshold) {
                         events.add(
                             QuotaAlertEvent(
                                 key = "$stateKey:threshold",
@@ -112,13 +160,13 @@ object AlertEvaluator {
                         )
                     }
                 } else if (currentUsed <= (threshold - 5.0)) {
-                    // Re-arm when usage drops safely below threshold
                     thresholdFired = false
                 }
 
                 nextStates[stateKey] = AlertWindowState(
                     lastUsedPercent = currentUsed,
                     thresholdFired = thresholdFired,
+                    criticalFired = criticalFired,
                     lastResetsAtEpochMs = window.resetsAtEpochMs
                 )
             }

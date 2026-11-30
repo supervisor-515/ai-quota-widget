@@ -6,8 +6,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +25,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,7 +36,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.quotapulse.app.data.model.ProviderId
+import com.quotapulse.app.service.ViveCodingService
 import com.quotapulse.app.ui.AntigravityQuickInputDialog
 import com.quotapulse.app.ui.ConnectionsScreen
 import com.quotapulse.app.ui.DashboardScreen
@@ -46,16 +54,25 @@ import com.quotapulse.app.ui.theme.QuotaPulseTheme
 
 class MainActivity : ComponentActivity() {
 
+    private var pendingPairingUri by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        extractPairingDeepLink(intent)
 
         setContent {
             QuotaPulseTheme {
                 val vm: MainViewModel = viewModel()
                 val context = LocalContext.current
+                val lifecycleOwner = LocalLifecycleOwner.current
 
                 val snapshot by vm.snapshot.collectAsState()
                 val settings by vm.settings.collectAsState()
+                val history by vm.history.collectAsState()
                 val isRefreshing by vm.isRefreshing.collectAsState()
                 val statusMessage by vm.statusMessage.collectAsState()
                 val bridgeTestResult by vm.bridgeTestResult.collectAsState()
@@ -69,6 +86,26 @@ class MainActivity : ComponentActivity() {
                 var hasNotifPerm by remember { mutableStateOf(vm.hasNotificationPermission()) }
                 var showAgyDialog by remember { mutableStateOf(false) }
                 val snackbarHostState = remember { SnackbarHostState() }
+
+                // Refresh notification permission & Vibe Coding state whenever returning to the app
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            hasNotifPerm = vm.hasNotificationPermission()
+                            ViveCodingService.restorePersistedState(context)
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+
+                // Handle quotapulse://bridge?url=...&token=... QR deep link
+                LaunchedEffect(pendingPairingUri) {
+                    val uri = pendingPairingUri ?: return@LaunchedEffect
+                    pendingPairingUri = null
+                    selectedTab = 1
+                    vm.applyBridgePairingUri(uri)
+                }
 
                 val notifPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
@@ -93,6 +130,7 @@ class MainActivity : ComponentActivity() {
 
                 if (showAgyDialog) {
                     AntigravityQuickInputDialog(
+                        currentQuota = snapshot[ProviderId.ANTIGRAVITY],
                         onDismiss = { showAgyDialog = false },
                         onApplyPaste = { text, isRem -> vm.applyAntigravityPaste(text, isRem) },
                         onApplyManual = { g5, g5r, g7, g7r, c5, c5r, c7, c7r ->
@@ -136,8 +174,11 @@ class MainActivity : ComponentActivity() {
                             0 -> DashboardScreen(
                                 snapshot = snapshot,
                                 settings = settings,
+                                history = history,
+                                viveEndsAtMs = viveEndsAtMs,
                                 isRefreshing = isRefreshing,
                                 onRefresh = { vm.refreshNow() },
+                                onToggleVibeCoding = { vm.toggleViveCoding() },
                                 onLoadDemo = { vm.loadDemoPreview() },
                                 onNavigateConnections = { selectedTab = 1 },
                                 onQuickInputAntigravity = { showAgyDialog = true }
@@ -154,6 +195,7 @@ class MainActivity : ComponentActivity() {
                                 onTestBridge = { url, token -> vm.testBridge(url, token) },
                                 onClearBridge = { vm.clearBridgeConfig() },
                                 onScanLanBridges = { vm.scanLanForBridges() },
+                                onApplyBridgePairingUri = { vm.applyBridgePairingUri(it) },
                                 onStartCodexBrowserOAuth = {
                                     vm.startCodexBrowserOAuth { authUrl ->
                                         val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
@@ -181,13 +223,28 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onToggleViveCoding = { vm.toggleViveCoding() },
+                                onExtendViveCoding = { vm.extendVibeCoding() },
+                                onVibeDurationChange = { vm.updateVibeDuration(it) },
+                                onVibeIntervalChange = { vm.updateVibeInterval(it) },
+                                onVibePauseScreenOffChange = { vm.updateVibePauseWhenScreenOff(it) },
                                 onAddViveQuickTile = { vm.requestAddViveQuickTile() },
                                 onDisplayMetricChange = { vm.updateDisplayMetricMode(it) },
                                 onSplitAntigravityChange = { vm.updateSplitAntigravity(it) },
+                                onWidgetThemeChange = { vm.updateWidgetTheme(it) },
+                                onWidgetOpacityChange = { vm.updateWidgetOpacity(it) },
+                                onCompactSlotChange = { idx, target -> vm.updateCompactThreeSlot(idx, target) },
+                                onCompactShowResetChange = { vm.updateCompactThreeShowReset(it) },
                                 onRefreshIntervalChange = { vm.updateRefreshInterval(it) },
                                 onNotifyResetChange = { vm.updateNotifyOnReset(it) },
                                 onNotifyThresholdChange = { vm.updateNotifyOnThreshold(it) },
                                 onThresholdPercentChange = { vm.updateThresholdPercent(it) },
+                                onNotifyCriticalChange = { vm.updateNotifyOnCritical(it) },
+                                onCriticalThresholdPercentChange = { vm.updateCriticalThresholdPercent(it) },
+                                onToggleNotifyProvider = { vm.toggleNotifyProvider(it) },
+                                onNotifyFiveHourChange = { vm.updateNotifyFiveHour(it) },
+                                onNotifyWeeklyChange = { vm.updateNotifyWeekly(it) },
+                                onQuietHoursEnabledChange = { vm.updateQuietHoursEnabled(it) },
+                                onQuietHoursRangeChange = { s, e -> vm.updateQuietHoursRange(s, e) },
                                 onSendTestNotification = { vm.sendTestNotification() },
                                 onPinCompactThreeWidget = { vm.pinCompactThreeWidget() },
                                 onPinCombinedWidget = { vm.pinWidget(isCombined = true) },
@@ -198,6 +255,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractPairingDeepLink(intent)
+    }
+
+    private fun extractPairingDeepLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme.equals("quotapulse", ignoreCase = true) &&
+            data.host.equals("bridge", ignoreCase = true)
+        ) {
+            pendingPairingUri = data.toString()
         }
     }
 }

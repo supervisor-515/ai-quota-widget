@@ -11,5 +11,7 @@
         <domain includeSubdomains="true">openai.com</domain>
         <domain includeSubdomains="true">claude.ai</domain>
         <domain includeSubdomains="true">anthropic.com</domain>
+        <domain includeSubdomains="true">antigravity.google.com</domain>
+        <domain includeSubdomains="true">google.com</domain>
     </domain-config>
 </network-security-config>

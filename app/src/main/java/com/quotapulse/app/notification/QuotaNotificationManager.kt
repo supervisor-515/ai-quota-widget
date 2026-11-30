@@ -57,9 +57,18 @@ class QuotaNotificationManager(
         }
     }
 
-    fun evaluateAndNotify(snapshot: QuotaSnapshot, settings: AppSettings) {
+    fun evaluateAndNotify(
+        snapshot: QuotaSnapshot,
+        settings: AppSettings,
+        includeProjectedStale: Boolean = false
+    ) {
         val prevStates = store.loadAlertStates()
-        val result = AlertEvaluator.evaluate(snapshot, prevStates, settings)
+        val result = AlertEvaluator.evaluate(
+            snapshot = snapshot,
+            previousStates = prevStates,
+            settings = settings,
+            includeProjectedStale = includeProjectedStale
+        )
         store.saveAlertStates(result.updatedStates)
 
         if (!hasNotificationPermission()) return
@@ -121,6 +130,13 @@ class QuotaNotificationManager(
                 val rem = (100 - used).coerceIn(0, 100)
                 title = "${event.provider.displayName} 한도 주의 (${used}% 사용)"
                 body = "${event.windowLabel} 한도가 ${used}%에 도달했습니다 (${rem}% 남음)."
+            }
+            AlertType.CRITICAL_THRESHOLD_REACHED -> {
+                channelId = CHANNEL_THRESHOLD
+                val used = event.usedPercent.roundToInt()
+                val rem = (100 - used).coerceIn(0, 100)
+                title = "🚨 ${event.provider.displayName} 한도 긴급 (${used}% 사용)"
+                body = "${event.windowLabel} 한도가 거의 소진되었습니다 (${rem}% 남음). 다른 AI로 전환을 고려하세요."
             }
         }
 

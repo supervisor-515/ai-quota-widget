@@ -11,7 +11,6 @@ import com.quotapulse.app.QuotaPulseApp
 import com.quotapulse.app.R
 import com.quotapulse.app.data.model.DisplayMetricMode
 import com.quotapulse.app.data.model.ProviderStatus
-import com.quotapulse.app.data.model.SingleWidgetTarget
 import com.quotapulse.app.data.model.TimeFormatter
 import com.quotapulse.app.data.model.WindowKind
 import com.quotapulse.app.worker.QuotaRefreshWorker
@@ -56,65 +55,74 @@ class SingleProviderWidgetProvider : AppWidgetProvider() {
             val settings = app.store.loadSettings()
             val target = app.store.loadSingleWidgetTarget(appWidgetId)
             val mode = settings.displayMetricMode
+            val palette = WidgetBarRenderer.resolvePalette(context, settings)
             val now = System.currentTimeMillis()
             val quota = snapshot[target.provider].withAutoResetApplied(now)
-
-            val brandColor = when (target) {
-                SingleWidgetTarget.CODEX -> WidgetBarRenderer.COLOR_CODEX
-                SingleWidgetTarget.CLAUDE -> WidgetBarRenderer.COLOR_CLAUDE
-                SingleWidgetTarget.ANTIGRAVITY_COMBINED,
-                SingleWidgetTarget.ANTIGRAVITY_GEMINI -> WidgetBarRenderer.COLOR_AGY_GEMINI
-                SingleWidgetTarget.ANTIGRAVITY_CLAUDE_GPT -> WidgetBarRenderer.COLOR_AGY_CLAUDE_GPT
-            }
+            val brandColor = WidgetBarRenderer.resolveBrandColor(target, palette.isLight)
 
             val views = RemoteViews(context.packageName, R.layout.widget_single_quota)
+
+            // Theme & opacity
+            views.setImageViewResource(R.id.iv_single_bg, palette.cardBgRes)
+            views.setInt(R.id.iv_single_bg, "setImageAlpha", palette.bgAlpha)
+            views.setInt(R.id.btn_single_refresh, "setBackgroundResource", palette.btnBgRes)
+            views.setInt(R.id.btn_single_refresh, "setColorFilter", palette.iconTint)
+
             views.setTextViewText(R.id.tv_single_title, target.shortTitle)
             views.setTextColor(R.id.tv_single_title, brandColor)
 
             val w5h = quota.windowFor(WindowKind.FIVE_HOUR, target.groupFilter)
             val w7d = quota.windowFor(WindowKind.WEEKLY, target.groupFilter)
 
+            views.setTextColor(R.id.tv_single_5h_reset, palette.textSecondary)
             if (w5h != null) {
                 val pct = w5h.displayPercent(mode)
                 views.setTextViewText(R.id.tv_single_5h_val, "5h ${pct.roundToInt()}%")
-                views.setTextColor(R.id.tv_single_5h_val, WidgetBarRenderer.resolvePercentTextColor(w5h.clampedUsedPercent))
+                views.setTextColor(
+                    R.id.tv_single_5h_val,
+                    WidgetBarRenderer.resolvePercentTextColor(w5h.clampedUsedPercent, palette.textPrimary, palette.textMuted)
+                )
                 views.setTextViewText(
                     R.id.tv_single_5h_reset,
                     TimeFormatter.formatCountdown(w5h.resetsAtEpochMs, w5h.resetText, now)
                 )
                 views.setImageViewBitmap(
                     R.id.iv_single_5h_bar,
-                    WidgetBarRenderer.renderBar(pct, w5h.clampedUsedPercent, brandColor)
+                    WidgetBarRenderer.renderBar(pct, w5h.clampedUsedPercent, brandColor, trackColor = palette.trackColor)
                 )
             } else {
                 views.setTextViewText(R.id.tv_single_5h_val, "5h --%")
-                views.setTextColor(R.id.tv_single_5h_val, WidgetBarRenderer.COLOR_TEXT_MUTED)
+                views.setTextColor(R.id.tv_single_5h_val, palette.textMuted)
                 views.setTextViewText(R.id.tv_single_5h_reset, "")
                 views.setImageViewBitmap(
                     R.id.iv_single_5h_bar,
-                    WidgetBarRenderer.renderBar(null, null, brandColor)
+                    WidgetBarRenderer.renderBar(null, null, brandColor, trackColor = palette.trackColor)
                 )
             }
 
+            views.setTextColor(R.id.tv_single_7d_reset, palette.textSecondary)
             if (w7d != null) {
                 val pct = w7d.displayPercent(mode)
                 views.setTextViewText(R.id.tv_single_7d_val, "7d ${pct.roundToInt()}%")
-                views.setTextColor(R.id.tv_single_7d_val, WidgetBarRenderer.resolvePercentTextColor(w7d.clampedUsedPercent))
+                views.setTextColor(
+                    R.id.tv_single_7d_val,
+                    WidgetBarRenderer.resolvePercentTextColor(w7d.clampedUsedPercent, palette.textPrimary, palette.textMuted)
+                )
                 views.setTextViewText(
                     R.id.tv_single_7d_reset,
                     TimeFormatter.formatCountdown(w7d.resetsAtEpochMs, w7d.resetText, now)
                 )
                 views.setImageViewBitmap(
                     R.id.iv_single_7d_bar,
-                    WidgetBarRenderer.renderBar(pct, w7d.clampedUsedPercent, brandColor)
+                    WidgetBarRenderer.renderBar(pct, w7d.clampedUsedPercent, brandColor, trackColor = palette.trackColor)
                 )
             } else {
                 views.setTextViewText(R.id.tv_single_7d_val, "7d --%")
-                views.setTextColor(R.id.tv_single_7d_val, WidgetBarRenderer.COLOR_TEXT_MUTED)
+                views.setTextColor(R.id.tv_single_7d_val, palette.textMuted)
                 views.setTextViewText(R.id.tv_single_7d_reset, "")
                 views.setImageViewBitmap(
                     R.id.iv_single_7d_bar,
-                    WidgetBarRenderer.renderBar(null, null, brandColor)
+                    WidgetBarRenderer.renderBar(null, null, brandColor, trackColor = palette.trackColor)
                 )
             }
 
@@ -127,6 +135,7 @@ class SingleProviderWidgetProvider : AppWidgetProvider() {
                 else -> "$modeShort · ${TimeFormatter.formatClockTime(snapshot.lastSyncedEpochMs)}"
             }
             views.setTextViewText(R.id.tv_single_footer, footer)
+            views.setTextColor(R.id.tv_single_footer, palette.textMuted)
 
             // Open app on root click
             val openAppIntent = Intent(context, MainActivity::class.java).apply {

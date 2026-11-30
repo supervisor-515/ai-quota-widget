@@ -562,7 +562,7 @@ def make_handler(cache: QuotaCache, bearer_token: str):
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/health":
-                self._send_json(200, {"status": "ok", "service": "quotapulse-bridge", "version": "1.0.0"})
+                self._send_json(200, {"status": "ok", "service": "quotapulse-bridge", "version": "2.0.0"})
                 return
 
             if parsed.path in ("/api/v1/quota", "/dashboard/v1/snapshot"):
@@ -580,6 +580,258 @@ def make_handler(cache: QuotaCache, bearer_token: str):
             print(f"[{iso_now()}] {self.address_string()} - {format % args}")
 
     return BridgeHandler
+
+
+def build_pairing_uri(base_url: str, token: str = "") -> str:
+    params: Dict[str, str] = {"url": base_url.rstrip("/")}
+    if token:
+        params["token"] = token
+    return "quotapulse://bridge?" + urllib.parse.urlencode(params)
+
+
+# ---------------------------------------------------------------------------
+# Minimal Zero-Dependency QR Code Generator (ISO/IEC 18004, ECC-L, V1-V6)
+# ---------------------------------------------------------------------------
+
+_QR_SPECS = [
+    # (version, size, total_data_cw, ec_cw_per_block, num_blocks, align_centers)
+    (1, 21, 19, 7, 1, []),
+    (2, 25, 34, 10, 1, [6, 18]),
+    (3, 29, 55, 15, 1, [6, 22]),
+    (4, 33, 80, 20, 1, [6, 26]),
+    (5, 37, 108, 26, 1, [6, 30]),
+    (6, 41, 136, 18, 2, [6, 34]),
+]
+
+
+def _gf_mul(x: int, y: int) -> int:
+    res = 0
+    while y:
+        if y & 1:
+            res ^= x
+        x <<= 1
+        if x & 0x100:
+            x ^= 0x11D
+        y >>= 1
+    return res
+
+
+def _rs_remainder(data: List[int], ec_count: int) -> List[int]:
+    gen = [1]
+    root = 1
+    for _ in range(ec_count):
+        nxt = [0] * (len(gen) + 1)
+        for i, c in enumerate(gen):
+            nxt[i] ^= c
+            nxt[i + 1] ^= _gf_mul(c, root)
+        gen = nxt
+        root = _gf_mul(root, 2)
+
+    rem = [0] * ec_count
+    for byte in data:
+        factor = byte ^ rem[0]
+        rem = rem[1:] + [0]
+        if factor:
+            for i in range(ec_count):
+                rem[i] ^= _gf_mul(gen[i + 1], factor)
+    return rem
+
+
+def _format_bits_ecc_l(mask: int) -> int:
+    data = (0b01 << 3) | (mask & 0b111)
+    rem = data << 10
+    poly = 0b10100110111
+    for bit in range(14, 9, -1):
+        if rem & (1 << bit):
+            rem ^= poly << (bit - 10)
+    return ((data << 10) | rem) ^ 0b101010000010010
+
+
+def encode_qr_matrix(text: str) -> Optional[List[List[bool]]]:
+    payload = text.encode("utf-8")
+    spec = None
+    for candidate in _QR_SPECS:
+        # Byte mode header = 4 bits mode + 8 bits len + 4 bits terminator = 2 bytes overhead
+        if len(payload) <= candidate[2] - 2:
+            spec = candidate
+            break
+    if spec is None:
+        return None
+
+    version, size, total_data_cw, ec_cw, num_blocks, align = spec
+
+    # Build bit stream: Byte mode (0100) + 8-bit length + payload + terminator + pad
+    bits: List[int] = []
+
+    def push_bits(val: int, length: int) -> None:
+        for shift in range(length - 1, -1, -1):
+            bits.append((val >> shift) & 1)
+
+    push_bits(0b0100, 4)
+    push_bits(len(payload), 8)
+    for b in payload:
+        push_bits(b, 8)
+
+    cap_bits = total_data_cw * 8
+    term_len = min(4, cap_bits - len(bits))
+    push_bits(0, term_len)
+    while len(bits) % 8 != 0:
+        bits.append(0)
+
+    data_cw: List[int] = []
+    for i in range(0, len(bits), 8):
+        val = 0
+        for b in bits[i : i + 8]:
+            val = (val << 1) | b
+        data_cw.append(val)
+
+    pad_cycle = (0xEC, 0x11)
+    pad_idx = 0
+    while len(data_cw) < total_data_cw:
+        data_cw.append(pad_cycle[pad_idx % 2])
+        pad_idx += 1
+
+    # Split into equal blocks (all V1..V6 ECC-L have equal-sized blocks)
+    block_size = total_data_cw // num_blocks
+    data_blocks = [data_cw[i * block_size : (i + 1) * block_size] for i in range(num_blocks)]
+    ec_blocks = [_rs_remainder(blk, ec_cw) for blk in data_blocks]
+
+    codewords: List[int] = []
+    for i in range(block_size):
+        for blk in data_blocks:
+            codewords.append(blk[i])
+    for i in range(ec_cw):
+        for blk in ec_blocks:
+            codewords.append(blk[i])
+
+    # Place function patterns
+    matrix = [[False] * size for _ in range(size)]
+    reserved = [[False] * size for _ in range(size)]
+
+    def set_fn(r: int, c: int, val: bool) -> None:
+        if 0 <= r < size and 0 <= c < size:
+            matrix[r][c] = val
+            reserved[r][c] = True
+
+    def place_finder(top: int, left: int) -> None:
+        for dr in range(-1, 8):
+            for dc in range(-1, 8):
+                r, c = top + dr, left + dc
+                if not (0 <= r < size and 0 <= c < size):
+                    continue
+                is_dark = (
+                    (0 <= dr <= 6 and (dc == 0 or dc == 6))
+                    or (0 <= dc <= 6 and (dr == 0 or dr == 6))
+                    or (2 <= dr <= 4 and 2 <= dc <= 4)
+                )
+                set_fn(r, c, is_dark)
+
+    place_finder(0, 0)
+    place_finder(0, size - 7)
+    place_finder(size - 7, 0)
+
+    # Timing patterns
+    for i in range(8, size - 8):
+        set_fn(6, i, i % 2 == 0)
+        set_fn(i, 6, i % 2 == 0)
+
+    # Alignment patterns
+    for ar in align:
+        for ac in align:
+            if reserved[ar][ac]:
+                continue
+            for dr in range(-2, 3):
+                for dc in range(-2, 3):
+                    is_dark = max(abs(dr), abs(dc)) != 1
+                    set_fn(ar + dr, ac + dc, is_dark)
+
+    # Dark module
+    set_fn(4 * version + 9, 8, True)
+
+    # Reserve format info areas
+    for i in range(9):
+        if not reserved[8][i]:
+            reserved[8][i] = True
+        if not reserved[i][8]:
+            reserved[i][8] = True
+    for i in range(8):
+        reserved[8][size - 1 - i] = True
+        reserved[size - 1 - i][8] = True
+
+    # Place data bits in zig-zag columns
+    all_bits: List[int] = []
+    for cw in codewords:
+        for shift in range(7, -1, -1):
+            all_bits.append((cw >> shift) & 1)
+
+    bit_idx = 0
+    col = size - 1
+    upward = True
+    mask = 0  # (r + c) % 2 == 0
+    while col > 0:
+        if col == 6:
+            col -= 1
+        rows = range(size - 1, -1, -1) if upward else range(size)
+        for r in rows:
+            for dc in (0, -1):
+                c = col + dc
+                if reserved[r][c]:
+                    continue
+                bit = all_bits[bit_idx] if bit_idx < len(all_bits) else 0
+                bit_idx += 1
+                if (r + c) % 2 == 0:
+                    bit ^= 1
+                matrix[r][c] = bool(bit)
+        upward = not upward
+        col -= 2
+
+    # Write format info bits for ECC-L + mask 0
+    fmt = _format_bits_ecc_l(mask)
+    fmt_bits = [(fmt >> i) & 1 for i in range(15)]  # LSB at index 0, MSB at index 14
+    # Top-left around finder (MSB first)
+    tl_row_coords = [(8, 0), (8, 1), (8, 2), (8, 3), (8, 4), (8, 5), (8, 7), (8, 8)]
+    tl_col_coords = [(7, 8), (5, 8), (4, 8), (3, 8), (2, 8), (1, 8), (0, 8)]
+    for idx, (r, c) in enumerate(tl_row_coords + tl_col_coords):
+        matrix[r][c] = bool(fmt_bits[14 - idx])
+    # Bottom-left & top-right
+    for i in range(7):
+        matrix[size - 1 - i][8] = bool(fmt_bits[14 - i])
+    for i in range(8):
+        matrix[8][size - 8 + i] = bool(fmt_bits[7 - i])
+
+    return matrix
+
+
+def render_qr_terminal(text: str) -> Optional[str]:
+    matrix = encode_qr_matrix(text)
+    if matrix is None:
+        return None
+    quiet = 2
+    size = len(matrix)
+    padded = [[False] * (size + quiet * 2) for _ in range(size + quiet * 2)]
+    for r in range(size):
+        for c in range(size):
+            padded[r + quiet][c + quiet] = matrix[r][c]
+
+    # Use inverted light quiet zone so dark terminal themes scan cleanly on phone cameras
+    lines: List[str] = []
+    h = len(padded)
+    for r in range(0, h, 2):
+        row_top = padded[r]
+        row_bot = padded[r + 1] if r + 1 < h else [False] * h
+        chars = []
+        for top, bot in zip(row_top, row_bot):
+            # False = white background (filled block), True = dark module (space)
+            if not top and not bot:
+                chars.append("█")
+            elif not top and bot:
+                chars.append("▀")
+            elif top and not bot:
+                chars.append("▄")
+            else:
+                chars.append(" ")
+        lines.append("".join(chars))
+    return "\n".join(lines)
 
 
 def detect_local_ip() -> str:
@@ -600,6 +852,8 @@ def main() -> None:
     parser.add_argument("--token", default="", help="Static Bearer token (auto-generated if omitted)")
     parser.add_argument("--no-auth", action="store_true", help="Disable Bearer token check (trusted LAN/Tailscale only)")
     parser.add_argument("--ttl", type=int, default=60, help="Cache TTL in seconds (default: 60)")
+    parser.add_argument("--public-url", default="", help="Optional URL for QR pairing (e.g. Tailscale http://100.x.y.z:8765)")
+    parser.add_argument("--no-qr", action="store_true", help="Skip printing QR code on startup")
     parser.add_argument("--codexbar-url", default="", help="Optional CodexBar serve URL (e.g. http://127.0.0.1:8080)")
     parser.add_argument("--codexbar-token", default="", help="Optional CodexBar dashboard Bearer token")
     args = parser.parse_args()
@@ -614,19 +868,30 @@ def main() -> None:
     server = http.server.ThreadingHTTPServer((args.host, args.port), handler)
 
     local_ip = detect_local_ip()
-    print("=" * 60)
-    print("  QuotaPulse PC Bridge is running!")
-    print(f"  LAN URL : http://{local_ip}:{args.port}")
-    print(f"  Endpoint: http://{local_ip}:{args.port}/api/v1/quota")
+    base_url = (args.public_url.strip() or f"http://{local_ip}:{args.port}").rstrip("/")
+    pairing_uri = build_pairing_uri(base_url, token)
+
+    print("=" * 64)
+    print("  QuotaPulse PC Bridge v2.0.0 is running!")
+    print(f"  LAN URL    : {base_url}")
+    print(f"  Endpoint   : {base_url}/api/v1/quota")
     if token:
         print(f"  Bearer Token: {token}")
     else:
-        print("  Auth: DISABLED (--no-auth)")
+        print("  Auth       : DISABLED (--no-auth)")
     if args.codexbar_url:
-        print(f"  Upstream: CodexBar ({args.codexbar_url})")
+        print(f"  Upstream   : CodexBar ({args.codexbar_url})")
     else:
-        print("  Mode: Local collectors (Codex + Claude + Antigravity)")
-    print("=" * 60)
+        print("  Mode       : Local collectors (Codex + Claude + Antigravity)")
+    print(f"  Pairing URI: {pairing_uri}")
+    print("=" * 64)
+
+    if not args.no_qr:
+        qr_art = render_qr_terminal(pairing_uri)
+        if qr_art:
+            print("\nScan with your phone camera to auto-pair QuotaPulse:\n")
+            print(qr_art)
+            print()
 
     try:
         server.serve_forever()

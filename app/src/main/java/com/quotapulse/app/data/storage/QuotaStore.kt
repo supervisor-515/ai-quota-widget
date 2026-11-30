@@ -6,6 +6,8 @@ import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderQuota
 import com.quotapulse.app.data.model.ProviderStatus
+import com.quotapulse.app.data.model.QuotaAnalytics
+import com.quotapulse.app.data.model.QuotaHistoryPoint
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.QuotaWindow
 import com.quotapulse.app.data.model.SingleWidgetTarget
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlin.math.abs
 
 class QuotaStore(context: Context) {
 
@@ -31,6 +34,9 @@ class QuotaStore(context: Context) {
 
     private val _settingsFlow = MutableStateFlow(loadSettings())
     val settingsFlow: StateFlow<AppSettings> = _settingsFlow.asStateFlow()
+
+    private val _historyFlow = MutableStateFlow(loadHistory())
+    val historyFlow: StateFlow<Map<String, List<QuotaHistoryPoint>>> = _historyFlow.asStateFlow()
 
     fun loadSnapshot(): QuotaSnapshot {
         val raw = prefs.getString(KEY_SNAPSHOT, null) ?: return QuotaSnapshot()
@@ -71,6 +77,60 @@ class QuotaStore(context: Context) {
 
     fun saveAlertStates(states: Map<String, AlertWindowState>) {
         prefs.edit().putString(KEY_ALERT_STATES, json.encodeToString(states)).apply()
+    }
+
+    fun loadHistory(): Map<String, List<QuotaHistoryPoint>> {
+        val raw = prefs.getString(KEY_HISTORY, null) ?: return emptyMap()
+        return try {
+            json.decodeFromString<Map<String, List<QuotaHistoryPoint>>>(raw)
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun saveHistory(history: Map<String, List<QuotaHistoryPoint>>) {
+        prefs.edit().putString(KEY_HISTORY, json.encodeToString(history)).apply()
+        _historyFlow.value = history
+    }
+
+    /**
+     * Appends current OK windows into the 7-day rolling usage history (deduplicated).
+     */
+    fun recordSnapshotHistory(snapshot: QuotaSnapshot, nowMs: Long = System.currentTimeMillis()) {
+        if (snapshot.isDemoData) return
+        val cutoff = nowMs - HISTORY_RETENTION_MS
+        val mutable = loadHistory().mapValues { it.value.filter { pt -> pt.epochMs >= cutoff }.toMutableList() }.toMutableMap()
+        var changed = false
+
+        for ((providerId, quota) in snapshot.providers) {
+            if (quota.status != ProviderStatus.OK) continue
+            for (window in quota.windows) {
+                if (window.kind != WindowKind.FIVE_HOUR && window.kind != WindowKind.WEEKLY) continue
+                val key = QuotaAnalytics.historyKey(providerId, window.id)
+                val list = mutable.getOrPut(key) { mutableListOf() }
+                val last = list.lastOrNull()
+                val shouldRecord = last == null ||
+                    (nowMs - last.epochMs) >= HISTORY_MIN_INTERVAL_MS ||
+                    abs(window.clampedUsedPercent - last.usedPercent) >= 1.0
+                if (shouldRecord) {
+                    list.add(QuotaHistoryPoint(nowMs, window.clampedUsedPercent))
+                    if (list.size > HISTORY_MAX_POINTS_PER_WINDOW) {
+                        val drop = list.size - HISTORY_MAX_POINTS_PER_WINDOW
+                        repeat(drop) { list.removeAt(0) }
+                    }
+                    changed = true
+                }
+            }
+        }
+        if (changed) {
+            saveHistory(mutable)
+        }
+    }
+
+    fun clearHistoryForProvider(providerId: ProviderId) {
+        val prefix = "${providerId.name}:"
+        val filtered = loadHistory().filterKeys { !it.startsWith(prefix) }
+        saveHistory(filtered)
     }
 
     fun saveSingleWidgetTarget(appWidgetId: Int, target: SingleWidgetTarget) {
@@ -184,6 +244,37 @@ class QuotaStore(context: Context) {
             isDemoData = true
         )
         saveSnapshot(demo)
+
+        // Seed synthetic demo history so sparklines & burn-rate ETA are immediately previewable
+        val demoHistory = mapOf(
+            QuotaAnalytics.historyKey(ProviderId.CODEX, "codex_5h") to listOf(
+                QuotaHistoryPoint(nowMs - 120 * 60_000L, 4.0),
+                QuotaHistoryPoint(nowMs - 90 * 60_000L, 11.0),
+                QuotaHistoryPoint(nowMs - 60 * 60_000L, 18.0),
+                QuotaHistoryPoint(nowMs - 30 * 60_000L, 23.0),
+                QuotaHistoryPoint(nowMs, 28.0)
+            ),
+            QuotaAnalytics.historyKey(ProviderId.CLAUDE, "claude_5h") to listOf(
+                QuotaHistoryPoint(nowMs - 120 * 60_000L, 22.0),
+                QuotaHistoryPoint(nowMs - 90 * 60_000L, 38.0),
+                QuotaHistoryPoint(nowMs - 60 * 60_000L, 52.0),
+                QuotaHistoryPoint(nowMs - 30 * 60_000L, 65.0),
+                QuotaHistoryPoint(nowMs, 76.0)
+            ),
+            QuotaAnalytics.historyKey(ProviderId.ANTIGRAVITY, "gemini_5h") to listOf(
+                QuotaHistoryPoint(nowMs - 90 * 60_000L, 5.0),
+                QuotaHistoryPoint(nowMs - 60 * 60_000L, 9.0),
+                QuotaHistoryPoint(nowMs - 30 * 60_000L, 14.0),
+                QuotaHistoryPoint(nowMs, 18.0)
+            ),
+            QuotaAnalytics.historyKey(ProviderId.ANTIGRAVITY, "claude_gpt_5h") to listOf(
+                QuotaHistoryPoint(nowMs - 100 * 60_000L, 35.0),
+                QuotaHistoryPoint(nowMs - 60 * 60_000L, 60.0),
+                QuotaHistoryPoint(nowMs - 30 * 60_000L, 79.0),
+                QuotaHistoryPoint(nowMs, 91.0)
+            )
+        )
+        _historyFlow.value = demoHistory
         return demo
     }
 
@@ -192,6 +283,11 @@ class QuotaStore(context: Context) {
         private const val KEY_SNAPSHOT = "quota_snapshot_json"
         private const val KEY_SETTINGS = "app_settings_json"
         private const val KEY_ALERT_STATES = "alert_states_json"
+        private const val KEY_HISTORY = "quota_history_json"
         private const val KEY_SINGLE_WIDGET_PREFIX = "single_widget_target_"
+
+        private const val HISTORY_RETENTION_MS = 7L * 86400_000L
+        private const val HISTORY_MIN_INTERVAL_MS = 5L * 60_000L
+        private const val HISTORY_MAX_POINTS_PER_WINDOW = 180
     }
 }

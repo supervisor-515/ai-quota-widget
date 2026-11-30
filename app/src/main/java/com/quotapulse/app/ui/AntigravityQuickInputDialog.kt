@@ -1,13 +1,11 @@
 package com.quotapulse.app.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.quotapulse.app.data.model.ProviderQuota
+import com.quotapulse.app.data.model.TimeFormatter
+import com.quotapulse.app.data.model.WindowKind
 import com.quotapulse.app.ui.theme.CardSurface
 import com.quotapulse.app.ui.theme.GeminiColor
 import com.quotapulse.app.ui.theme.IndigoColor
@@ -41,9 +42,11 @@ import kotlin.math.roundToInt
 /**
  * Dialog allowing phone-only users (without a PC bridge) to quickly track Antigravity (agy)
  * quotas either by pasting `Settings > Models` / `/usage` text or adjusting quick sliders + reset timers.
+ * Pre-fills current saved values from [currentQuota] when available.
  */
 @Composable
 fun AntigravityQuickInputDialog(
+    currentQuota: ProviderQuota? = null,
     onDismiss: () -> Unit,
     onApplyPaste: (rawText: String, isRemaining: Boolean) -> Boolean,
     onApplyManual: (
@@ -57,19 +60,31 @@ fun AntigravityQuickInputDialog(
         c7dReset: String
     ) -> Unit
 ) {
+    val nowMs = remember { System.currentTimeMillis() }
+    val projected = remember(currentQuota) { currentQuota?.withAutoResetApplied(nowMs) }
+
+    fun initialRemaining(kind: WindowKind, group: String): Int =
+        projected?.windowFor(kind, group)?.remainingPercent?.roundToInt()?.coerceIn(0, 100) ?: 100
+
+    fun initialResetText(kind: WindowKind, group: String, fallback: String): String {
+        val w = projected?.windowFor(kind, group) ?: return fallback
+        val cd = TimeFormatter.formatCountdown(w.resetsAtEpochMs, null, nowMs)
+        return if (cd.isBlank() || cd == "곧 리셋") fallback else cd
+    }
+
     var tab by remember { mutableIntStateOf(0) } // 0 = quick sliders, 1 = text paste
     var pasteText by remember { mutableStateOf("") }
     var pasteIsRemaining by remember { mutableStateOf(true) }
 
-    var g5h by remember { mutableIntStateOf(100) }
-    var g5hReset by remember { mutableStateOf("5h") }
-    var g7d by remember { mutableIntStateOf(100) }
-    var g7dReset by remember { mutableStateOf("6d 23h") }
+    var g5h by remember { mutableIntStateOf(initialRemaining(WindowKind.FIVE_HOUR, "Gemini")) }
+    var g5hReset by remember { mutableStateOf(initialResetText(WindowKind.FIVE_HOUR, "Gemini", "5h")) }
+    var g7d by remember { mutableIntStateOf(initialRemaining(WindowKind.WEEKLY, "Gemini")) }
+    var g7dReset by remember { mutableStateOf(initialResetText(WindowKind.WEEKLY, "Gemini", "6d 23h")) }
 
-    var c5h by remember { mutableIntStateOf(100) }
-    var c5hReset by remember { mutableStateOf("5h") }
-    var c7d by remember { mutableIntStateOf(100) }
-    var c7dReset by remember { mutableStateOf("6d 23h") }
+    var c5h by remember { mutableIntStateOf(initialRemaining(WindowKind.FIVE_HOUR, "Claude/GPT")) }
+    var c5hReset by remember { mutableStateOf(initialResetText(WindowKind.FIVE_HOUR, "Claude/GPT", "5h")) }
+    var c7d by remember { mutableIntStateOf(initialRemaining(WindowKind.WEEKLY, "Claude/GPT")) }
+    var c7dReset by remember { mutableStateOf(initialResetText(WindowKind.WEEKLY, "Claude/GPT", "6d 23h")) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -91,7 +106,7 @@ fun AntigravityQuickInputDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "입력한 리셋 시간이 지나면 PC가 없어도 위젯이 자동으로 100% 리셋 상태로 갱신되고 알림을 보냅니다.",
+                    text = "입력한 리셋 시간이 지나면 PC가 없어도 위젯이 자동으로 100% 리셋 상태로 갱신되고 정확한 시각에 알림을 보냅니다.",
                     color = TextMuted,
                     fontSize = 11.sp,
                     lineHeight = 16.sp

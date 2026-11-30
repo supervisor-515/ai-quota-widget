@@ -182,8 +182,16 @@ class CodexOAuthManager(
         session: OAuthFlowSession
     ): OAuthExchangeResult = withContext(Dispatchers.IO) {
         val uri = Uri.parse(rawUrl.trim())
+        val error = uri.getQueryParameter("error")
+        if (!error.isNullOrBlank()) {
+            return@withContext OAuthExchangeResult(false, "OpenAI 로그인 오류: $error")
+        }
         val code = uri.getQueryParameter("code")
             ?: return@withContext OAuthExchangeResult(false, "콜백 URL에서 code 파라미터를 찾을 수 없습니다")
+        val returnedState = uri.getQueryParameter("state")
+        if (!returnedState.isNullOrBlank() && returnedState != session.state) {
+            return@withContext OAuthExchangeResult(false, "OAuth 보안 상태(state)가 일치하지 않습니다. 다시 로그인해 주세요.")
+        }
         exchangeCodeForTokens(code, session.codeVerifier)
     }
 

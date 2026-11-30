@@ -1,8 +1,12 @@
 import unittest
 from quotapulse_bridge import (
+    _format_bits_ecc_l,
+    build_pairing_uri,
+    encode_qr_matrix,
     normalize_antigravity_summary,
     normalize_claude_usage,
     normalize_codex_wham,
+    render_qr_terminal,
 )
 
 
@@ -59,6 +63,28 @@ class BridgeNormalizationTest(unittest.TestCase):
         self.assertEqual(groups, {"Gemini", "Claude/GPT"})
         cg_5h = next(w for w in res["windows"] if w["id"] == "cg-5h")
         self.assertAlmostEqual(cg_5h["usedPercent"], 90.0, places=1)
+
+    def test_pairing_uri_and_qr_matrix(self):
+        uri = build_pairing_uri("http://192.168.0.10:8765/", "secretToken123")
+        self.assertTrue(uri.startswith("quotapulse://bridge?"))
+        self.assertIn("url=http%3A%2F%2F192.168.0.10%3A8765", uri)
+        self.assertIn("token=secretToken123", uri)
+
+        # ISO/IEC 18004 Table C.1: ECC-L + Mask 0 format string must be 0x77C4
+        self.assertEqual(_format_bits_ecc_l(0), 0x77C4)
+
+        matrix = encode_qr_matrix(uri)
+        self.assertIsNotNone(matrix)
+        size = len(matrix)
+        self.assertIn(size, (21, 25, 29, 33, 37, 41))
+        # Finder corners & dark module checks
+        self.assertTrue(matrix[0][0])
+        self.assertTrue(matrix[0][size - 1])
+        self.assertTrue(matrix[size - 1][0])
+
+        rendered = render_qr_terminal(uri)
+        self.assertIsNotNone(rendered)
+        self.assertIn("█", rendered)
 
 
 if __name__ == "__main__":

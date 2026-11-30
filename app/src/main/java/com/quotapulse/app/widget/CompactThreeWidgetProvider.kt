@@ -10,19 +10,20 @@ import com.quotapulse.app.MainActivity
 import com.quotapulse.app.QuotaPulseApp
 import com.quotapulse.app.R
 import com.quotapulse.app.data.model.DisplayMetricMode
-import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.QuotaWindow
+import com.quotapulse.app.data.model.SingleWidgetTarget
+import com.quotapulse.app.data.model.TimeFormatter
 import com.quotapulse.app.data.model.WindowKind
 import com.quotapulse.app.worker.QuotaRefreshWorker
 import kotlin.math.roundToInt
 
 /**
- * Ultra-compact 2x1 home screen widget displaying exactly 3 rows:
- *   1. GPT (Codex) 5h & 7d
- *   2. Claude 5h & 7d
- *   3. Gemini (Antigravity Gemini group only — excludes AGY Claude/GPT) 5h & 7d
+ * Ultra-compact 2x1 home screen widget displaying 3 customizable service slots
+ * (default: GPT, Claude, Gemini).
  *
- * Tap a label on the left to open the app; tap any gauge area on the right to trigger instant refresh.
+ * - Status dot color reflects live status (brand = OK, amber = STALE, red = ERROR/UNAUTH, gray = unconfigured).
+ * - Optional compact reset countdown replaces "5h"/"7d" prefix when enabled in settings.
+ * - Tap labels on the left to open the app; tap metric gauges on the right to trigger instant refresh.
  */
 class CompactThreeWidgetProvider : AppWidgetProvider() {
 
@@ -45,6 +46,58 @@ class CompactThreeWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+        private data class RowIds(
+            val labelBox: Int,
+            val dotTv: Int,
+            val labelTv: Int,
+            val metricsBox: Int,
+            val prefix5hTv: Int,
+            val val5hTv: Int,
+            val bar5hIv: Int,
+            val prefix7dTv: Int,
+            val val7dTv: Int,
+            val bar7dIv: Int
+        )
+
+        private val ROW_IDS = listOf(
+            RowIds(
+                labelBox = R.id.box_c3_row1_label,
+                dotTv = R.id.tv_c3_gpt_dot,
+                labelTv = R.id.tv_c3_gpt_label,
+                metricsBox = R.id.box_c3_gpt_metrics,
+                prefix5hTv = R.id.tv_c3_gpt_5h_prefix,
+                val5hTv = R.id.tv_c3_gpt_5h,
+                bar5hIv = R.id.iv_c3_gpt_5h,
+                prefix7dTv = R.id.tv_c3_gpt_7d_prefix,
+                val7dTv = R.id.tv_c3_gpt_7d,
+                bar7dIv = R.id.iv_c3_gpt_7d
+            ),
+            RowIds(
+                labelBox = R.id.box_c3_row2_label,
+                dotTv = R.id.tv_c3_claude_dot,
+                labelTv = R.id.tv_c3_claude_label,
+                metricsBox = R.id.box_c3_claude_metrics,
+                prefix5hTv = R.id.tv_c3_claude_5h_prefix,
+                val5hTv = R.id.tv_c3_claude_5h,
+                bar5hIv = R.id.iv_c3_claude_5h,
+                prefix7dTv = R.id.tv_c3_claude_7d_prefix,
+                val7dTv = R.id.tv_c3_claude_7d,
+                bar7dIv = R.id.iv_c3_claude_7d
+            ),
+            RowIds(
+                labelBox = R.id.box_c3_row3_label,
+                dotTv = R.id.tv_c3_gemini_dot,
+                labelTv = R.id.tv_c3_gemini_label,
+                metricsBox = R.id.box_c3_gemini_metrics,
+                prefix5hTv = R.id.tv_c3_gemini_5h_prefix,
+                val5hTv = R.id.tv_c3_gemini_5h,
+                bar5hIv = R.id.iv_c3_gemini_5h,
+                prefix7dTv = R.id.tv_c3_gemini_7d_prefix,
+                val7dTv = R.id.tv_c3_gemini_7d,
+                bar7dIv = R.id.iv_c3_gemini_7d
+            )
+        )
+
         fun updateWidget(
             context: Context,
             appWidgetManager: AppWidgetManager,
@@ -55,56 +108,16 @@ class CompactThreeWidgetProvider : AppWidgetProvider() {
             val snapshot = app.store.loadSnapshot()
             val settings = app.store.loadSettings()
             val mode = settings.displayMetricMode
+            val palette = WidgetBarRenderer.resolvePalette(context, settings)
+            val slots = settings.normalizedCompactSlots()
+            val showReset = settings.compactThreeShowReset
             val now = System.currentTimeMillis()
 
             val views = RemoteViews(context.packageName, R.layout.widget_compact_three)
 
-            val gpt = snapshot[ProviderId.CODEX].withAutoResetApplied(now)
-            val claude = snapshot[ProviderId.CLAUDE].withAutoResetApplied(now)
-            val agy = snapshot[ProviderId.ANTIGRAVITY].withAutoResetApplied(now)
-
-            views.setTextViewText(R.id.tv_c3_gpt_label, if (isRefreshing) "↻ GPT" else "● GPT")
-            views.setTextViewText(R.id.tv_c3_claude_label, if (isRefreshing) "↻ Claude" else "● Claude")
-            views.setTextViewText(R.id.tv_c3_gemini_label, if (isRefreshing) "↻ Gemini" else "● Gemini")
-
-            // Row 1: GPT (Codex)
-            bindMiniPair(
-                views = views,
-                tv5h = R.id.tv_c3_gpt_5h,
-                iv5h = R.id.iv_c3_gpt_5h,
-                tv7d = R.id.tv_c3_gpt_7d,
-                iv7d = R.id.iv_c3_gpt_7d,
-                w5h = gpt.windowFor(WindowKind.FIVE_HOUR),
-                w7d = gpt.windowFor(WindowKind.WEEKLY),
-                brandColor = WidgetBarRenderer.COLOR_CODEX,
-                mode = mode
-            )
-
-            // Row 2: Claude
-            bindMiniPair(
-                views = views,
-                tv5h = R.id.tv_c3_claude_5h,
-                iv5h = R.id.iv_c3_claude_5h,
-                tv7d = R.id.tv_c3_claude_7d,
-                iv7d = R.id.iv_c3_claude_7d,
-                w5h = claude.windowFor(WindowKind.FIVE_HOUR),
-                w7d = claude.windowFor(WindowKind.WEEKLY),
-                brandColor = WidgetBarRenderer.COLOR_CLAUDE,
-                mode = mode
-            )
-
-            // Row 3: Gemini (AGY Gemini group ONLY — explicitly ignores AGY Claude/GPT)
-            bindMiniPair(
-                views = views,
-                tv5h = R.id.tv_c3_gemini_5h,
-                iv5h = R.id.iv_c3_gemini_5h,
-                tv7d = R.id.tv_c3_gemini_7d,
-                iv7d = R.id.iv_c3_gemini_7d,
-                w5h = agy.windowFor(WindowKind.FIVE_HOUR, "Gemini"),
-                w7d = agy.windowFor(WindowKind.WEEKLY, "Gemini"),
-                brandColor = WidgetBarRenderer.COLOR_AGY_GEMINI,
-                mode = mode
-            )
+            // Apply theme & opacity
+            views.setImageViewResource(R.id.iv_c3_bg, palette.cardBgRes)
+            views.setInt(R.id.iv_c3_bg, "setImageAlpha", palette.bgAlpha)
 
             // Tap root/labels -> open app
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
@@ -117,9 +130,6 @@ class CompactThreeWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.compact3_root, openAppPi)
-            views.setOnClickPendingIntent(R.id.tv_c3_gpt_label, openAppPi)
-            views.setOnClickPendingIntent(R.id.tv_c3_claude_label, openAppPi)
-            views.setOnClickPendingIntent(R.id.tv_c3_gemini_label, openAppPi)
 
             // Tap metric gauges -> instant manual refresh
             val refreshIntent = Intent(context, CompactThreeWidgetProvider::class.java).apply {
@@ -131,49 +141,102 @@ class CompactThreeWidgetProvider : AppWidgetProvider() {
                 refreshIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            views.setOnClickPendingIntent(R.id.box_c3_gpt_metrics, refreshPi)
-            views.setOnClickPendingIntent(R.id.box_c3_claude_metrics, refreshPi)
-            views.setOnClickPendingIntent(R.id.box_c3_gemini_metrics, refreshPi)
+
+            slots.forEachIndexed { idx, target ->
+                val row = ROW_IDS[idx]
+                val quota = snapshot[target.provider].withAutoResetApplied(now)
+                val brandColor = WidgetBarRenderer.resolveBrandColor(target, palette.isLight)
+                val dotColor = if (isRefreshing) {
+                    brandColor
+                } else {
+                    WidgetBarRenderer.resolveStatusDotColor(quota.status, brandColor)
+                }
+
+                views.setTextViewText(row.dotTv, if (isRefreshing) "↻" else "●")
+                views.setTextColor(row.dotTv, dotColor)
+                views.setTextViewText(row.labelTv, target.compactLabel)
+                views.setTextColor(row.labelTv, brandColor)
+
+                bindMiniCell(
+                    views = views,
+                    prefixTvId = row.prefix5hTv,
+                    tvId = row.val5hTv,
+                    ivId = row.bar5hIv,
+                    defaultPrefix = "5h",
+                    window = quota.windowFor(WindowKind.FIVE_HOUR, target.groupFilter),
+                    brandColor = brandColor,
+                    palette = palette,
+                    mode = mode,
+                    showReset = showReset,
+                    nowMs = now
+                )
+                bindMiniCell(
+                    views = views,
+                    prefixTvId = row.prefix7dTv,
+                    tvId = row.val7dTv,
+                    ivId = row.bar7dIv,
+                    defaultPrefix = "7d",
+                    window = quota.windowFor(WindowKind.WEEKLY, target.groupFilter),
+                    brandColor = brandColor,
+                    palette = palette,
+                    mode = mode,
+                    showReset = showReset,
+                    nowMs = now
+                )
+
+                views.setOnClickPendingIntent(row.labelBox, openAppPi)
+                views.setOnClickPendingIntent(row.metricsBox, refreshPi)
+            }
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }
 
-        private fun bindMiniPair(
-            views: RemoteViews,
-            tv5h: Int,
-            iv5h: Int,
-            tv7d: Int,
-            iv7d: Int,
-            w5h: QuotaWindow?,
-            w7d: QuotaWindow?,
-            brandColor: Int,
-            mode: DisplayMetricMode
-        ) {
-            bindMiniCell(views, tv5h, iv5h, w5h, brandColor, mode)
-            bindMiniCell(views, tv7d, iv7d, w7d, brandColor, mode)
-        }
-
         private fun bindMiniCell(
             views: RemoteViews,
+            prefixTvId: Int,
             tvId: Int,
             ivId: Int,
+            defaultPrefix: String,
             window: QuotaWindow?,
             brandColor: Int,
-            mode: DisplayMetricMode
+            palette: WidgetPalette,
+            mode: DisplayMetricMode,
+            showReset: Boolean,
+            nowMs: Long
         ) {
+            views.setTextColor(prefixTvId, palette.textMuted)
             if (window == null) {
+                views.setTextViewText(prefixTvId, defaultPrefix)
                 views.setTextViewText(tvId, "--%")
-                views.setTextColor(tvId, WidgetBarRenderer.COLOR_TEXT_MUTED)
+                views.setTextColor(tvId, palette.textMuted)
                 views.setImageViewBitmap(
                     ivId,
-                    WidgetBarRenderer.renderBar(null, null, brandColor, widthPx = 120, heightPx = 10)
+                    WidgetBarRenderer.renderBar(
+                        fillPercent = null,
+                        usedPercentForColor = null,
+                        brandColor = brandColor,
+                        widthPx = 120,
+                        heightPx = 10,
+                        trackColor = palette.trackColor
+                    )
                 )
                 return
             }
 
+            val prefixLabel = if (showReset) {
+                val cd = TimeFormatter.formatCountdown(window.resetsAtEpochMs, window.resetText, nowMs)
+                compactCountdown(cd).ifBlank { defaultPrefix }
+            } else {
+                defaultPrefix
+            }
+            views.setTextViewText(prefixTvId, prefixLabel)
+
             val pct = window.displayPercent(mode)
             views.setTextViewText(tvId, "${pct.roundToInt()}%")
-            views.setTextColor(tvId, WidgetBarRenderer.resolvePercentTextColor(window.clampedUsedPercent))
+            views.setTextColor(
+                tvId,
+                WidgetBarRenderer.resolvePercentTextColor(window.clampedUsedPercent, palette.textPrimary, palette.textMuted)
+            )
             views.setImageViewBitmap(
                 ivId,
                 WidgetBarRenderer.renderBar(
@@ -181,9 +244,16 @@ class CompactThreeWidgetProvider : AppWidgetProvider() {
                     usedPercentForColor = window.clampedUsedPercent,
                     brandColor = brandColor,
                     widthPx = 120,
-                    heightPx = 10
+                    heightPx = 10,
+                    trackColor = palette.trackColor
                 )
             )
+        }
+
+        private fun compactCountdown(full: String): String {
+            if (full.isBlank()) return ""
+            if (full == "곧 리셋" || full == "리셋됨") return "0m"
+            return full.substringBefore(" ")
         }
     }
 }

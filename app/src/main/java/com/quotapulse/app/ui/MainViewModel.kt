@@ -3,7 +3,9 @@ package com.quotapulse.app.ui
 import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.net.Uri
 import android.os.Build
+import android.webkit.CookieManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.quotapulse.app.QuotaPulseApp
@@ -13,8 +15,11 @@ import com.quotapulse.app.data.model.DisplayMetricMode
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderQuota
 import com.quotapulse.app.data.model.ProviderStatus
+import com.quotapulse.app.data.model.QuotaHistoryPoint
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.QuotaWindow
+import com.quotapulse.app.data.model.SingleWidgetTarget
+import com.quotapulse.app.data.model.WidgetTheme
 import com.quotapulse.app.data.model.WindowKind
 import com.quotapulse.app.data.network.CodexOAuthManager
 import com.quotapulse.app.data.network.DiscoveredBridge
@@ -22,14 +27,22 @@ import com.quotapulse.app.data.network.LanBridgeScanner
 import com.quotapulse.app.data.network.OAuthFlowSession
 import com.quotapulse.app.data.parser.QuotaParsers
 import com.quotapulse.app.data.storage.SecurePrefs
+import com.quotapulse.app.service.ViveCodingService
+import com.quotapulse.app.service.ViveCodingTileService
 import com.quotapulse.app.widget.AllQuotaWidgetProvider
+import com.quotapulse.app.widget.CompactThreeWidgetProvider
 import com.quotapulse.app.widget.SingleProviderWidgetProvider
 import com.quotapulse.app.widget.WidgetUpdater
 import com.quotapulse.app.worker.QuotaRefreshWorker
+import com.quotapulse.app.worker.ResetAlarmWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 data class CredentialStatus(
     val hasBridgeToken: Boolean = false,
@@ -46,10 +59,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val store = app.store
     private val repo = app.repository
     private val codexOAuth = CodexOAuthManager(store.secure)
+    private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
     val snapshot: StateFlow<QuotaSnapshot> = store.snapshotFlow
     val settings: StateFlow<AppSettings> = store.settingsFlow
-    val viveEndsAtMs: StateFlow<Long> = com.quotapulse.app.service.ViveCodingService.endsAtEpochMs
+    val history: StateFlow<Map<String, List<QuotaHistoryPoint>>> = store.historyFlow
+    val viveEndsAtMs: StateFlow<Long> = ViveCodingService.endsAtEpochMs
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
@@ -66,6 +81,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _codexOAuthPending = MutableStateFlow(false)
     val codexOAuthPending: StateFlow<Boolean> = _codexOAuthPending.asStateFlow()
     private var pendingOAuthSession: OAuthFlowSession? = null
+
+    @Volatile
+    private var manualOAuthOverride = false
 
     private val _isScanningLan = MutableStateFlow(false)
     val isScanningLan: StateFlow<Boolean> = _isScanningLan.asStateFlow()
@@ -104,16 +122,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadDemoPreview() {
         store.loadSampleDemoSnapshot()
         WidgetUpdater.updateAllWidgets(app)
-        _statusMessage.value = "샘플 데이터를 적용했습니다. 홈 화면 위젯에서도 바로 미리볼 수 있습니다."
+        _statusMessage.value = "샘플 데이터를 적용했습니다. 홈 화면 위젯과 추이 그래프를 바로 미리볼 수 있습니다."
     }
 
     fun startCodexBrowserOAuth(openUrlInBrowser: (String) -> Unit) {
+        manualOAuthOverride = false
         val session = codexOAuth.createSession()
         pendingOAuthSession = session
         _codexOAuthPending.value = true
 
         viewModelScope.launch {
             val res = codexOAuth.awaitCallbackAndExchange(session)
+            if (manualOAuthOverride) {
+                // Manual URL flow took over; suppress stale cancel message
+                return@launch
+            }
             _codexOAuthPending.value = false
             _statusMessage.value = res.message
             if (res.success) {
@@ -131,6 +154,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _statusMessage.value = "먼저 'ChatGPT 브라우저 로그인' 버튼을 눌러 주세요"
             return
         }
+        manualOAuthOverride = true
         codexOAuth.cancelServer()
         viewModelScope.launch {
             val res = codexOAuth.completeFromRedirectUrl(callbackUrl, session)
@@ -161,6 +185,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _isScanningLan.value = false
             }
         }
+    }
+
+    /**
+     * Parses `quotapulse://bridge?url=http://...&token=...` (from PC bridge QR code or clipboard)
+     * or raw JSON `{"url":"...","token":"..."}`, saves credentials, and tests + refreshes immediately.
+     */
+    fun applyBridgePairingUri(rawInput: String): Boolean {
+        val trimmed = rawInput.trim()
+        if (trimmed.isBlank()) {
+            _statusMessage.value = "페어링 링크 또는 JSON을 입력해 주세요"
+            return false
+        }
+
+        var url: String? = null
+        var token: String? = null
+
+        if (trimmed.startsWith("quotapulse://", ignoreCase = true)) {
+            val uri = Uri.parse(trimmed)
+            url = uri.getQueryParameter("url")?.trim()
+            token = uri.getQueryParameter("token")?.trim()
+        } else if (trimmed.startsWith("{")) {
+            try {
+                val obj = lenientJson.parseToJsonElement(trimmed).jsonObject
+                url = obj["url"]?.jsonPrimitive?.contentOrNull?.trim()
+                token = obj["token"]?.jsonPrimitive?.contentOrNull?.trim()
+            } catch (_: Exception) {
+            }
+        }
+
+        if (url.isNullOrBlank()) {
+            _statusMessage.value = "올바른 페어링 링크(quotapulse://bridge?url=...) 형식이 아닙니다"
+            return false
+        }
+
+        updateSettings {
+            it.copy(
+                bridgeBaseUrl = url,
+                sourceMode = if (it.sourceMode == DataSourceMode.DIRECT_ONLY) DataSourceMode.AUTO else it.sourceMode
+            )
+        }
+        if (!token.isNullOrBlank()) {
+            store.secure.putSecret(SecurePrefs.KEY_BRIDGE_TOKEN, token)
+        }
+        reloadCredentialStatus()
+        _statusMessage.value = "PC 브릿지 페어링 완료! 연결을 확인하고 동기화합니다."
+        testBridge(url, token.orEmpty())
+        refreshNow()
+        return true
     }
 
     fun applyAntigravityPaste(rawText: String, isRemaining: Boolean): Boolean {
@@ -239,6 +311,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _statusMessage.value = "Antigravity 한도를 저장했습니다 (리셋 시간 도달 시 자동 100% 복구)"
     }
 
+    // --- General & Widget Settings ---
+
     fun updateSourceMode(mode: DataSourceMode) {
         updateSettings { it.copy(sourceMode = mode) }
     }
@@ -253,6 +327,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         WidgetUpdater.updateAllWidgets(app)
     }
 
+    fun updateWidgetTheme(theme: WidgetTheme) {
+        updateSettings { it.copy(widgetTheme = theme) }
+        WidgetUpdater.updateAllWidgets(app)
+    }
+
+    fun updateWidgetOpacity(percent: Int) {
+        updateSettings { it.copy(widgetOpacityPercent = percent.coerceIn(0, 100)) }
+        WidgetUpdater.updateAllWidgets(app)
+    }
+
+    fun updateCompactThreeSlot(slotIndex: Int, target: SingleWidgetTarget) {
+        if (slotIndex !in 0..2) return
+        updateSettings { cur ->
+            val updated = cur.normalizedCompactSlots().toMutableList()
+            updated[slotIndex] = target
+            cur.copy(compactThreeSlots = updated)
+        }
+        WidgetUpdater.updateAllWidgets(app)
+    }
+
+    fun updateCompactThreeShowReset(enabled: Boolean) {
+        updateSettings { it.copy(compactThreeShowReset = enabled) }
+        WidgetUpdater.updateAllWidgets(app)
+    }
+
     fun updateRefreshInterval(minutes: Int) {
         updateSettings { it.copy(refreshIntervalMinutes = minutes) }
         QuotaRefreshWorker.schedulePeriodic(app, minutes)
@@ -263,8 +362,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- Vibe Coding Settings ---
+
+    fun updateVibeDuration(minutes: Int) {
+        updateSettings { it.copy(vibeDurationMinutes = minutes.coerceIn(30, 240)) }
+        ViveCodingService.notifyTileChanged(app)
+    }
+
+    fun updateVibeInterval(minutes: Int) {
+        updateSettings { it.copy(vibeIntervalMinutes = minutes.coerceIn(1, 5)) }
+        ViveCodingService.notifyTileChanged(app)
+    }
+
+    fun updateVibePauseWhenScreenOff(enabled: Boolean) {
+        updateSettings { it.copy(vibePauseWhenScreenOff = enabled) }
+    }
+
+    fun toggleViveCoding() {
+        val wasRunning = ViveCodingService.isRunningNow()
+        val curSettings = store.loadSettings()
+        ViveCodingService.toggle(app)
+        _statusMessage.value = if (wasRunning) {
+            "Vibe 코딩 모드를 중지했습니다"
+        } else {
+            val durLabel = ViveCodingService.formatRemainingMinutes(curSettings.vibeDurationMinutes.toLong())
+            "Vibe 코딩 시작! $durLabel 동안 ${curSettings.vibeIntervalMinutes}분마다 한도를 갱신합니다."
+        }
+    }
+
+    fun extendVibeCoding() {
+        ViveCodingService.extendOneHour(app)
+        _statusMessage.value = "Vibe 코딩 모드를 1시간 연장했습니다"
+    }
+
+    // --- Granular Notification Settings ---
+
     fun updateNotifyOnReset(enabled: Boolean) {
         updateSettings { it.copy(notifyOnReset = enabled) }
+        ResetAlarmWorker.scheduleForSnapshot(app, store.loadSnapshot(), store.loadSettings())
     }
 
     fun updateNotifyOnThreshold(enabled: Boolean) {
@@ -272,8 +407,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateThresholdPercent(percent: Int) {
-        updateSettings { it.copy(thresholdUsedPercent = percent.coerceIn(50, 95)) }
+        val safe = percent.coerceIn(50, 90)
+        updateSettings { cur ->
+            val adjustedCritical = cur.criticalThresholdUsedPercent.coerceAtLeast(safe + 5).coerceAtMost(99)
+            cur.copy(thresholdUsedPercent = safe, criticalThresholdUsedPercent = adjustedCritical)
+        }
     }
+
+    fun updateNotifyOnCritical(enabled: Boolean) {
+        updateSettings { it.copy(notifyOnCritical = enabled) }
+    }
+
+    fun updateCriticalThresholdPercent(percent: Int) {
+        updateSettings { cur ->
+            val minCritical = (cur.thresholdUsedPercent + 5).coerceAtMost(99)
+            cur.copy(criticalThresholdUsedPercent = percent.coerceIn(minCritical, 99))
+        }
+    }
+
+    fun toggleNotifyProvider(provider: ProviderId) {
+        updateSettings { cur ->
+            val next = cur.notifyProviders.toMutableSet()
+            if (provider in next) next.remove(provider) else next.add(provider)
+            cur.copy(notifyProviders = next)
+        }
+        ResetAlarmWorker.scheduleForSnapshot(app, store.loadSnapshot(), store.loadSettings())
+    }
+
+    fun updateNotifyFiveHour(enabled: Boolean) {
+        updateSettings { it.copy(notifyFiveHour = enabled) }
+        ResetAlarmWorker.scheduleForSnapshot(app, store.loadSnapshot(), store.loadSettings())
+    }
+
+    fun updateNotifyWeekly(enabled: Boolean) {
+        updateSettings { it.copy(notifyWeekly = enabled) }
+        ResetAlarmWorker.scheduleForSnapshot(app, store.loadSnapshot(), store.loadSettings())
+    }
+
+    fun updateQuietHoursEnabled(enabled: Boolean) {
+        updateSettings { it.copy(quietHoursEnabled = enabled) }
+    }
+
+    fun updateQuietHoursRange(startHour: Int, endHour: Int) {
+        updateSettings {
+            it.copy(
+                quietStartHour = startHour.coerceIn(0, 23),
+                quietEndHour = endHour.coerceIn(0, 23)
+            )
+        }
+    }
+
+    // --- Bridge & Provider Credentials ---
 
     fun saveBridgeConfig(url: String, bearerToken: String) {
         updateSettings { it.copy(bridgeBaseUrl = url.trim()) }
@@ -320,8 +504,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.secure.putSecret(SecurePrefs.KEY_CODEX_ACCESS_TOKEN, null)
         store.secure.putSecret(SecurePrefs.KEY_CODEX_REFRESH_TOKEN, null)
         store.secure.putSecret(SecurePrefs.KEY_CODEX_ACCOUNT_ID, null)
+        expireDomainCookies("https://chatgpt.com")
+        repo.clearProviderState(ProviderId.CODEX)
         reloadCredentialStatus()
-        _statusMessage.value = "Codex 연동 정보를 삭제했습니다"
+        _statusMessage.value = "Codex 연동 정보와 캐시를 삭제했습니다"
     }
 
     fun saveClaudeCredentials(sessionKey: String, oauthToken: String) {
@@ -340,8 +526,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.secure.putSecret(SecurePrefs.KEY_CLAUDE_COOKIE, null)
         store.secure.putSecret(SecurePrefs.KEY_CLAUDE_SESSION_KEY, null)
         store.secure.putSecret(SecurePrefs.KEY_CLAUDE_OAUTH_TOKEN, null)
+        expireDomainCookies("https://claude.ai")
+        repo.clearProviderState(ProviderId.CLAUDE)
         reloadCredentialStatus()
-        _statusMessage.value = "Claude 연동 정보를 삭제했습니다"
+        _statusMessage.value = "Claude 연동 정보와 캐시를 삭제했습니다"
+    }
+
+    fun clearAntigravityWeb() {
+        store.secure.putSecret(SecurePrefs.KEY_AGY_WEB_CONNECTED, null)
+        expireDomainCookies("https://antigravity.google.com")
+        repo.clearProviderState(ProviderId.ANTIGRAVITY)
+        reloadCredentialStatus()
+        _statusMessage.value = "Antigravity 웹 연동을 해제하고 캐시를 정리했습니다"
+    }
+
+    private fun expireDomainCookies(url: String) {
+        try {
+            val cm = CookieManager.getInstance()
+            val raw = cm.getCookie(url).orEmpty()
+            raw.split(";").forEach { pair ->
+                val name = pair.substringBefore("=").trim()
+                if (name.isNotBlank()) {
+                    cm.setCookie(url, "$name=; Max-Age=0; Path=/")
+                }
+            }
+            cm.flush()
+        } catch (_: Exception) {
+        }
     }
 
     fun sendTestNotification() {
@@ -365,45 +576,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pinCompactThreeWidget() {
-        pinWidgetComponent(com.quotapulse.app.widget.CompactThreeWidgetProvider::class.java)
-    }
-
-    fun toggleViveCoding() {
-        val wasRunning = com.quotapulse.app.service.ViveCodingService.isRunningNow()
-        com.quotapulse.app.service.ViveCodingService.toggle(app)
-        _statusMessage.value = if (wasRunning) {
-            "Vive 코딩 모드를 중지했습니다"
-        } else {
-            "Vive 코딩 모드 시작! 2시간 동안 1분마다 한도를 갱신합니다."
-        }
+        pinWidgetComponent(CompactThreeWidgetProvider::class.java)
     }
 
     fun requestAddViveQuickTile() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             try {
                 val statusBarManager = app.getSystemService(android.app.StatusBarManager::class.java)
-                val component = ComponentName(app, com.quotapulse.app.service.ViveCodingTileService::class.java)
+                val component = ComponentName(app, ViveCodingTileService::class.java)
                 val icon = android.graphics.drawable.Icon.createWithResource(app, com.quotapulse.app.R.drawable.ic_tile_vive)
                 statusBarManager?.requestAddTileService(
                     component,
-                    "Vive 코딩",
+                    "Vibe 코딩",
                     icon,
                     app.mainExecutor
                 ) { resultCode ->
                     _statusMessage.value = when (resultCode) {
                         android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
-                            "빠른 설정창에 'Vive 코딩' 버튼이 추가되었습니다!"
+                            "빠른 설정창에 'Vibe 코딩' 버튼이 추가되었습니다!"
                         android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
-                            "빠른 설정창에 이미 'Vive 코딩' 버튼이 추가되어 있습니다."
+                            "빠른 설정창에 이미 'Vibe 코딩' 버튼이 추가되어 있습니다."
                         else ->
-                            "상단바를 두 번 내려 빠른 설정 편집에서 'Vive 코딩'을 추가해 주세요."
+                            "상단바를 두 번 내려 빠른 설정 편집에서 'Vibe 코딩'을 추가해 주세요."
                     }
                 }
             } catch (_: Exception) {
-                _statusMessage.value = "상단바를 두 번 내려 빠른 설정 편집에서 'Vive 코딩' 버튼을 추가해 주세요."
+                _statusMessage.value = "상단바를 두 번 내려 빠른 설정 편집에서 'Vibe 코딩' 버튼을 추가해 주세요."
             }
         } else {
-            _statusMessage.value = "상단바를 두 번 내려 빠른 설정 편집(연필 아이콘)에서 'Vive 코딩' 버튼을 끌어다 놓으세요."
+            _statusMessage.value = "상단바를 두 번 내려 빠른 설정 편집(연필 아이콘)에서 'Vibe 코딩' 버튼을 끌어다 놓으세요."
         }
     }
 
@@ -420,12 +621,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val updated = transform(store.loadSettings())
         store.saveSettings(updated)
-    }
-
-    fun clearAntigravityWeb() {
-        store.secure.putSecret(SecurePrefs.KEY_AGY_WEB_CONNECTED, null)
-        reloadCredentialStatus()
-        _statusMessage.value = "Antigravity 웹 연동을 해제했습니다"
     }
 
     private fun readCredentialStatus(): CredentialStatus = CredentialStatus(

@@ -40,7 +40,7 @@ enum class DataSourceMode(val label: String, val description: String) {
     ),
     DIRECT_ONLY(
         "폰 단독 전용",
-        "Codex와 Claude Code를 폰에서 직접 조회합니다. (Antigravity는 ToS 준수를 위해 PC 브릿지 연동 필요)"
+        "PC 브릿지 없이 Codex·Claude Code·Antigravity를 폰에서 직접 조회합니다."
     )
 }
 
@@ -51,18 +51,32 @@ enum class DisplayMetricMode(val label: String) {
 }
 
 @Serializable
+enum class WidgetTheme(val label: String) {
+    DARK("다크"),
+    LIGHT("라이트"),
+    SYSTEM("시스템 자동")
+}
+
+@Serializable
 enum class SingleWidgetTarget(
     val label: String,
     val shortTitle: String,
+    val compactLabel: String,
     val provider: ProviderId,
     val groupFilter: String? = null
 ) {
-    CODEX("Codex (5h · 주간)", "● Codex", ProviderId.CODEX, null),
-    CLAUDE("Claude Code (5h · 주간)", "● Claude", ProviderId.CLAUDE, null),
-    ANTIGRAVITY_COMBINED("Antigravity 통합 (가장 낮은 잔여율)", "● Antigravity", ProviderId.ANTIGRAVITY, null),
-    ANTIGRAVITY_GEMINI("Antigravity · Gemini 그룹", "● AGY · Gemini", ProviderId.ANTIGRAVITY, "Gemini"),
-    ANTIGRAVITY_CLAUDE_GPT("Antigravity · Claude/GPT 그룹", "● AGY · C/GPT", ProviderId.ANTIGRAVITY, "Claude/GPT")
+    CODEX("Codex (5h · 주간)", "● Codex", "GPT", ProviderId.CODEX, null),
+    CLAUDE("Claude Code (5h · 주간)", "● Claude", "Claude", ProviderId.CLAUDE, null),
+    ANTIGRAVITY_COMBINED("Antigravity 통합 (가장 낮은 잔여율)", "● Antigravity", "AGY", ProviderId.ANTIGRAVITY, null),
+    ANTIGRAVITY_GEMINI("Antigravity · Gemini 그룹", "● AGY · Gemini", "Gemini", ProviderId.ANTIGRAVITY, "Gemini"),
+    ANTIGRAVITY_CLAUDE_GPT("Antigravity · Claude/GPT 그룹", "● AGY · C/GPT", "C/GPT", ProviderId.ANTIGRAVITY, "Claude/GPT")
 }
+
+@Serializable
+data class QuotaHistoryPoint(
+    val epochMs: Long,
+    val usedPercent: Double
+)
 
 @Serializable
 data class QuotaWindow(
@@ -165,12 +179,41 @@ data class AppSettings(
     val notifyOnReset: Boolean = true,
     val notifyOnThreshold: Boolean = true,
     val thresholdUsedPercent: Int = 80,
-    val bridgeBaseUrl: String = ""
-)
+    val notifyOnCritical: Boolean = true,
+    val criticalThresholdUsedPercent: Int = 95,
+    val notifyProviders: Set<ProviderId> = setOf(ProviderId.CODEX, ProviderId.CLAUDE, ProviderId.ANTIGRAVITY),
+    val notifyFiveHour: Boolean = true,
+    val notifyWeekly: Boolean = true,
+    val quietHoursEnabled: Boolean = false,
+    val quietStartHour: Int = 23,
+    val quietEndHour: Int = 8,
+    val bridgeBaseUrl: String = "",
+    val widgetTheme: WidgetTheme = WidgetTheme.DARK,
+    val widgetOpacityPercent: Int = 92,
+    val compactThreeSlots: List<SingleWidgetTarget> = listOf(
+        SingleWidgetTarget.CODEX,
+        SingleWidgetTarget.CLAUDE,
+        SingleWidgetTarget.ANTIGRAVITY_GEMINI
+    ),
+    val compactThreeShowReset: Boolean = false,
+    val vibeDurationMinutes: Int = 120,
+    val vibeIntervalMinutes: Int = 1,
+    val vibePauseWhenScreenOff: Boolean = true
+) {
+    fun normalizedCompactSlots(): List<SingleWidgetTarget> {
+        val defaults = listOf(
+            SingleWidgetTarget.CODEX,
+            SingleWidgetTarget.CLAUDE,
+            SingleWidgetTarget.ANTIGRAVITY_GEMINI
+        )
+        return (0 until 3).map { idx -> compactThreeSlots.getOrNull(idx) ?: defaults[idx] }
+    }
+}
 
 @Serializable
 data class AlertWindowState(
     val lastUsedPercent: Double = 0.0,
     val thresholdFired: Boolean = false,
+    val criticalFired: Boolean = false,
     val lastResetsAtEpochMs: Long? = null
 )

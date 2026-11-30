@@ -20,6 +20,8 @@ class QuotaPulseApp : Application() {
         repository.notificationManager.ensureChannels()
 
         val settings = store.loadSettings()
+        com.quotapulse.app.service.ViveCodingService.restorePersistedState(this)
         QuotaRefreshWorker.schedulePeriodic(this, settings.refreshIntervalMinutes)
+        com.quotapulse.app.worker.ResetAlarmWorker.scheduleForSnapshot(this, store.loadSnapshot(), settings)
     }
 }
