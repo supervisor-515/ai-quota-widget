@@ -7,14 +7,14 @@ plugins {
 
 android {
     namespace = "com.quotapulse.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.quotapulse.app"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 12
-        versionName = "2.2.0"
+        targetSdk = 36
+        versionCode = 13
+        versionName = "2.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

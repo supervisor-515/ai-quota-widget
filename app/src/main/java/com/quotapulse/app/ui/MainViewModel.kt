@@ -112,6 +112,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadDemoPreview() {
         store.loadSampleDemoSnapshot()
         WidgetUpdater.updateAllWidgets(app)
+        ViveCodingService.refreshNotificationIfRunning(app)
         _statusMessage.value = str(R.string.sample_badge)
     }
 
@@ -161,11 +162,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateDisplayMetricMode(mode: DisplayMetricMode) {
         updateSettings { it.copy(displayMetricMode = mode) }
         WidgetUpdater.updateAllWidgets(app)
+        ViveCodingService.refreshNotificationIfRunning(app)
     }
 
     fun updateSplitAntigravity(enabled: Boolean) {
         updateSettings { it.copy(splitAntigravityGroups = enabled) }
         WidgetUpdater.updateAllWidgets(app)
+        ViveCodingService.refreshNotificationIfRunning(app)
     }
 
     fun updateWidgetTheme(theme: WidgetTheme) {
@@ -363,6 +366,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun hasNotificationPermission(): Boolean = repo.notificationManager.hasNotificationPermission()
+
+    fun canPostPromotedNotifications(): Boolean = ViveCodingService.canPostPromotedNotifications(app)
+
+    fun openPromotedNotificationSettings() {
+        ViveCodingService.openPromotedNotificationSettings(app)
+    }
 
     fun pinWidget(isCombined: Boolean) {
         val targetClass = if (isCombined) {

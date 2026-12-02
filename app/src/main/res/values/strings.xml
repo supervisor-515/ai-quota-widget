@@ -163,6 +163,9 @@
     <string name="settings_vive_duration">시간</string>
     <string name="settings_vive_interval">주기</string>
     <string name="settings_vive_sleep">화면 꺼짐 절전</string>
+    <string name="settings_vive_live_notif">실시간 알림</string>
+    <string name="settings_vive_live_on">ON →</string>
+    <string name="settings_vive_live_setup">설정 →</string>
     <string name="settings_widget_system">AUTO</string>
     <string name="settings_widget_opacity">불투명도</string>
     <string name="settings_widget_slots">2×1 슬롯</string>

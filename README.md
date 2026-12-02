@@ -1,4 +1,4 @@
-# QuotaPulse — AI Usage Limit Android Widget (v2.2.0)
+# QuotaPulse — AI Usage Limit Android Widget (v2.3.0)
 
 **Codex**, **Claude Code**, **Antigravity (`agy`)** 세 서비스의 **5시간 한도**와 **주간(7일) 한도**를 안드로이드 홈 화면 위젯·대시보드·빠른 설정 타일로 한눈에 모니터링하는 앱입니다.
 
@@ -16,6 +16,7 @@
   - 당겨서 새로고침(Pull-to-Refresh) & 30초 실시간 카운트다운 틱
 - **Vibe 코딩 실시간 모드 & 상단 빠른 설정 타일**:
   - 지속 시간(`30분 / 1시간 / 2시간 / 4시간`), 갱신 주기(`1분 / 3분 / 5분`), **화면 꺼짐 시 절전 일시 정지**, 알림바 `+1시간 연장` 및 확장 요약 지원
+  - **삼성 나우바 / Android 16 Live Updates 지원**: One UI 8+(Android 16+)에서 Vibe 모드 활성화 시 가장 낮은 5H 잔량(`C 42%`, `G 85%` 등)을 나우바·상태바 칩에 표시하고 탭 시 `BigTextStyle` 전체 요약 확장 (갤럭시 개인 설치 시 `개발자 옵션 → 모든 앱의 실시간 알림` 활성화 필요)
   - 오프스크린 AGY WebView 자동 쓰로틀링(최소 3분)으로 배터리·발열 보호
 - **폰 단독 수집 (PC 불필요)**: Codex 브라우저 OAuth PKCE(자동 리프레시), Claude 웹 로그인, Antigravity 공식 웹(`antigravity.google.com/remote`) 자동 동기화 — 5시간·주간 한도와 초기화 시간
 - **가로 스탠바이 화면**: Vibe 모드 중 폰을 가로로 거치하면 GPT · Claude · Gemini 3칸 표시 (야간 모드, 번인 방지)

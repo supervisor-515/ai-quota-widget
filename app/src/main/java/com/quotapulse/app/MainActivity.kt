@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
 
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 var hasNotifPerm by remember { mutableStateOf(vm.hasNotificationPermission()) }
+                var canPostPromotedNotif by remember { mutableStateOf(vm.canPostPromotedNotifications()) }
                 val snackbarHostState = remember { SnackbarHostState() }
 
                 // Refresh notification permission & Vibe Coding state whenever returning to the app
@@ -105,7 +106,9 @@ class MainActivity : ComponentActivity() {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             hasNotifPerm = vm.hasNotificationPermission()
+                            canPostPromotedNotif = vm.canPostPromotedNotifications()
                             ViveCodingService.restorePersistedState(context)
+                            ViveCodingService.refreshNotificationIfRunning(context)
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -221,11 +224,13 @@ class MainActivity : ComponentActivity() {
                                 settings = settings,
                                 viveEndsAtMs = viveEndsAtMs,
                                 hasNotificationPermission = hasNotifPerm,
+                                canPostPromotedNotifications = canPostPromotedNotif,
                                 onRequestNotificationPermission = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
                                 },
+                                onOpenPromotedNotificationSettings = { vm.openPromotedNotificationSettings() },
                                 onToggleViveCoding = { vm.toggleViveCoding() },
                                 onExtendViveCoding = { vm.extendVibeCoding() },
                                 onOpenStandby = openStandby,

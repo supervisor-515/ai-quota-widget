@@ -57,7 +57,9 @@ fun PreferencesScreen(
     settings: AppSettings,
     viveEndsAtMs: Long,
     hasNotificationPermission: Boolean,
+    canPostPromotedNotifications: Boolean,
     onRequestNotificationPermission: () -> Unit,
+    onOpenPromotedNotificationSettings: () -> Unit,
     onToggleViveCoding: () -> Unit,
     onExtendViveCoding: () -> Unit,
     onOpenStandby: () -> Unit,
@@ -144,6 +146,19 @@ fun PreferencesScreen(
             }
             SettingRow(stringResource(R.string.settings_vive_sleep)) {
                 DotSwitch(settings.vibePauseWhenScreenOff, onVibePauseScreenOffChange, stringResource(R.string.settings_vive_sleep))
+            }
+            if (com.quotapulse.app.service.ViveCodingService.isLiveUpdatesSupported()) {
+                SettingRow(stringResource(R.string.settings_vive_live_notif)) {
+                    PillButton(
+                        text = stringResource(
+                            if (canPostPromotedNotifications) R.string.settings_vive_live_on
+                            else R.string.settings_vive_live_setup
+                        ),
+                        onClick = onOpenPromotedNotificationSettings,
+                        primary = !canPostPromotedNotifications,
+                        height = 32.dp
+                    )
+                }
             }
         }
 

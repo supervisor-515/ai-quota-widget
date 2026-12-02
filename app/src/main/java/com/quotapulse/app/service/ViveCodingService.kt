@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -12,9 +13,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.Settings
 import android.service.quicksettings.TileService
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -94,6 +98,16 @@ class ViveCodingService : Service() {
                     return START_NOT_STICKY
                 }
             }
+            ACTION_REBUILD_NOTIFICATION -> {
+                val activeEnd = resolveActiveEndAt(now)
+                if (activeEnd > now) {
+                    ensureForegroundStarted(app, activeEnd)
+                    return START_STICKY
+                } else {
+                    stopVibeMode()
+                    return START_NOT_STICKY
+                }
+            }
             ACTION_EXTEND -> {
                 val baseEnd = max(now, resolveActiveEndAt(now))
                 val maxAllowedEnd = now + MAX_REMAINING_MS
@@ -163,6 +177,7 @@ class ViveCodingService : Service() {
         val initialNotif = buildNotification(
             snapshot = app.store.loadSnapshot(),
             mode = settings.displayMetricMode,
+            splitAntigravity = settings.splitAntigravityGroups,
             endAtEpochMs = endAt,
             intervalMinutes = settings.vibeIntervalMinutes.coerceIn(1, 10),
             pausedForScreenOff = false
@@ -195,6 +210,7 @@ class ViveCodingService : Service() {
                     updateOngoingNotification(
                         snapshot = app.store.loadSnapshot(),
                         mode = settings.displayMetricMode,
+                        splitAntigravity = settings.splitAntigravityGroups,
                         endAt = endAtEpochMs,
                         intervalMinutes = settings.vibeIntervalMinutes.coerceIn(1, 10),
                         pausedForScreenOff = true
@@ -228,6 +244,7 @@ class ViveCodingService : Service() {
             updateOngoingNotification(
                 snapshot = snapshot,
                 mode = settings.displayMetricMode,
+                splitAntigravity = settings.splitAntigravityGroups,
                 endAt = endAt,
                 intervalMinutes = settings.vibeIntervalMinutes.coerceIn(1, 10),
                 pausedForScreenOff = false
@@ -238,6 +255,7 @@ class ViveCodingService : Service() {
     private fun updateOngoingNotification(
         snapshot: QuotaSnapshot,
         mode: DisplayMetricMode,
+        splitAntigravity: Boolean,
         endAt: Long,
         intervalMinutes: Int,
         pausedForScreenOff: Boolean
@@ -245,7 +263,7 @@ class ViveCodingService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(
             NOTIFICATION_ID,
-            buildNotification(snapshot, mode, endAt, intervalMinutes, pausedForScreenOff)
+            buildNotification(snapshot, mode, splitAntigravity, endAt, intervalMinutes, pausedForScreenOff)
         )
     }
 
@@ -296,6 +314,9 @@ class ViveCodingService : Service() {
         ).apply {
             description = getString(R.string.notif_channel_vive_desc)
             setShowBadge(false)
+            enableVibration(false)
+            setSound(null, null)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         nm.createNotificationChannel(channel)
     }
@@ -303,6 +324,7 @@ class ViveCodingService : Service() {
     private fun buildNotification(
         snapshot: QuotaSnapshot,
         mode: DisplayMetricMode,
+        splitAntigravity: Boolean,
         endAtEpochMs: Long,
         intervalMinutes: Int,
         pausedForScreenOff: Boolean
@@ -322,14 +344,33 @@ class ViveCodingService : Service() {
             return listOf("$name ${fmtNum(w5)}", reset, wk).filter { it.isNotBlank() }.joinToString(" · ")
         }
 
-        val gpt5 = fmtNum(gptQ.windowFor(WindowKind.FIVE_HOUR))
-        val claude5 = fmtNum(claudeQ.windowFor(WindowKind.FIVE_HOUR))
-        val gem5 = fmtNum(agyQ.windowFor(WindowKind.FIVE_HOUR, "Gemini") ?: agyQ.windowFor(WindowKind.FIVE_HOUR))
+        val gpt5w = gptQ.windowFor(WindowKind.FIVE_HOUR)
+        val claude5w = claudeQ.windowFor(WindowKind.FIVE_HOUR)
+        val gem5w = if (splitAntigravity) {
+            agyQ.windowFor(WindowKind.FIVE_HOUR, "Gemini") ?: agyQ.windowFor(WindowKind.FIVE_HOUR)
+        } else {
+            agyQ.windowFor(WindowKind.FIVE_HOUR)
+        }
+        val gem7w = if (splitAntigravity) {
+            agyQ.windowFor(WindowKind.WEEKLY, "Gemini") ?: agyQ.windowFor(WindowKind.WEEKLY)
+        } else {
+            agyQ.windowFor(WindowKind.WEEKLY)
+        }
+        val agyCgpt5w = if (splitAntigravity) agyQ.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT") else null
+        val agyCgpt7w = if (splitAntigravity) agyQ.windowFor(WindowKind.WEEKLY, "Claude/GPT") else null
+
+        val gpt5 = fmtNum(gpt5w)
+        val claude5 = fmtNum(claude5w)
+        val gem5 = fmtNum(gem5w)
 
         val expandedBody = buildString {
-            appendLine(fmtLine("GPT", gptQ.windowFor(WindowKind.FIVE_HOUR), gptQ.windowFor(WindowKind.WEEKLY)))
-            appendLine(fmtLine("CLAUDE", claudeQ.windowFor(WindowKind.FIVE_HOUR), claudeQ.windowFor(WindowKind.WEEKLY)))
-            append(fmtLine("GEMINI", agyQ.windowFor(WindowKind.FIVE_HOUR, "Gemini"), agyQ.windowFor(WindowKind.WEEKLY, "Gemini")))
+            appendLine(fmtLine("GPT", gpt5w, gptQ.windowFor(WindowKind.WEEKLY)))
+            appendLine(fmtLine("CLAUDE", claude5w, claudeQ.windowFor(WindowKind.WEEKLY)))
+            append(fmtLine("GEMINI", gem5w, gem7w))
+            if (agyCgpt5w != null || agyCgpt7w != null) {
+                appendLine()
+                append(fmtLine("AGY C/GPT", agyCgpt5w, agyCgpt7w))
+            }
         }
 
         // Tapping the ongoing notification opens the landscape standby screen.
@@ -363,18 +404,83 @@ class ViveCodingService : Service() {
 
         val clock = TimeFormatter.formatViveClock(endAtEpochMs - now)
         val title = getString(R.string.notif_vive_title, if (pausedForScreenOff) "$clock · SLEEP" else clock)
+        val summaryBody = getString(R.string.notif_vive_body, gpt5, claude5, gem5)
+
+        if (Build.VERSION.SDK_INT >= 36) {
+            val shortChipText = formatShortCriticalText(
+                snapshot = snapshot,
+                mode = mode,
+                splitAntigravity = splitAntigravity,
+                nowEpochMs = now
+            )
+            return buildPromotedLiveNotification(
+                title = title,
+                summaryBody = summaryBody,
+                expandedBody = expandedBody,
+                shortChipText = shortChipText,
+                openPi = openPi,
+                refreshPi = refreshPi,
+                extendPi = extendPi,
+                stopPi = stopPi
+            )
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tile_vive)
             .setContentTitle(title)
-            .setContentText(getString(R.string.notif_vive_body, gpt5, claude5, gem5))
+            .setContentText(summaryBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(expandedBody))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openPi)
             .addAction(0, getString(R.string.notif_vive_action_refresh), refreshPi)
             .addAction(0, getString(R.string.notif_vive_action_extend), extendPi)
             .addAction(0, getString(R.string.notif_vive_action_stop), stopPi)
+            .build()
+    }
+
+    /**
+     * Android 16+ (API 36+) Live Updates notification for status bar chip, lock screen, and Samsung One UI 8+ Now Bar.
+     * Meets all Android promoted ongoing notification requirements:
+     * - BigTextStyle (no RemoteViews / customContentView)
+     * - Ongoing (FLAG_ONGOING_EVENT), non-colorized, non-group-summary, non-empty contentTitle
+     * - Channel importance LOW (!= IMPORTANCE_MIN)
+     * - Requests promotion via EXTRA_REQUEST_PROMOTED_ONGOING ("android.requestPromotedOngoing")
+     * - Displays lowest 5h quota in setShortCriticalText() (<= 6 chars)
+     */
+    @RequiresApi(36)
+    private fun buildPromotedLiveNotification(
+        title: String,
+        summaryBody: String,
+        expandedBody: String,
+        shortChipText: String,
+        openPi: PendingIntent,
+        refreshPi: PendingIntent,
+        extendPi: PendingIntent,
+        stopPi: PendingIntent
+    ): Notification {
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_tile_vive)
+            .setContentTitle(title)
+            .setContentText(summaryBody)
+            .setStyle(Notification.BigTextStyle().bigText(expandedBody))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(false)
+            .setShowWhen(false)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setShortCriticalText(shortChipText)
+            .setContentIntent(openPi)
+            .addAction(Notification.Action.Builder(null, getString(R.string.notif_vive_action_refresh), refreshPi).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.notif_vive_action_extend), extendPi).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.notif_vive_action_stop), stopPi).build())
+            .addExtras(
+                Bundle().apply {
+                    putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+                }
+            )
             .build()
     }
 
@@ -384,7 +490,15 @@ class ViveCodingService : Service() {
         const val ACTION_START = "com.quotapulse.app.VIVE_START"
         const val ACTION_STOP = "com.quotapulse.app.VIVE_STOP"
         const val ACTION_REFRESH_NOW = "com.quotapulse.app.VIVE_REFRESH"
+        const val ACTION_REBUILD_NOTIFICATION = "com.quotapulse.app.VIVE_REBUILD_NOTIF"
         const val ACTION_EXTEND = "com.quotapulse.app.VIVE_EXTEND"
+
+        /**
+         * Matches android.app.Notification.EXTRA_REQUEST_PROMOTED_ONGOING (introduced in API 36.1).
+         * Setting this boolean extra on API 36+ requests promotion into Android Live Updates / Samsung Now Bar.
+         */
+        const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+        const val MAX_SHORT_CRITICAL_TEXT_LEN = 6
 
         const val EXTEND_STEP_MS = 60L * 60_000L // +1 hour
         const val MAX_REMAINING_MS = 5L * 60L * 60_000L // Keep below Android 15 6h/24h dataSync budget
@@ -395,6 +509,84 @@ class ViveCodingService : Service() {
 
         private val _endsAtEpochMs = MutableStateFlow(0L)
         val endsAtEpochMs: StateFlow<Long> = _endsAtEpochMs.asStateFlow()
+
+        /**
+         * Formats the shortest, most urgent 5h quota summary for the Android 16 Live Update / Now Bar chip.
+         * Always picks the window with the lowest remaining 5h percentage and keeps text <= 6 chars
+         * (e.g. "C 42%", "G 85%", "GM 72%", "GM100%", or "VIVE" when no data exists).
+         */
+        fun formatShortCriticalText(
+            snapshot: QuotaSnapshot,
+            mode: DisplayMetricMode = DisplayMetricMode.REMAINING,
+            splitAntigravity: Boolean = true,
+            nowEpochMs: Long = System.currentTimeMillis()
+        ): String {
+            val gptQ = snapshot[ProviderId.CODEX].withAutoResetApplied(nowEpochMs)
+            val claudeQ = snapshot[ProviderId.CLAUDE].withAutoResetApplied(nowEpochMs)
+            val agyQ = snapshot[ProviderId.ANTIGRAVITY].withAutoResetApplied(nowEpochMs)
+
+            val candidates = buildList {
+                gptQ.windowFor(WindowKind.FIVE_HOUR)?.let { add("G" to it) }
+                claudeQ.windowFor(WindowKind.FIVE_HOUR)?.let { add("C" to it) }
+                if (splitAntigravity) {
+                    val gemWindow = agyQ.windowFor(WindowKind.FIVE_HOUR, "Gemini")
+                        ?: agyQ.windowFor(WindowKind.FIVE_HOUR).takeIf { agyQ.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT") == null }
+                    gemWindow?.let { add("GM" to it) }
+                    agyQ.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT")?.let { add("AG" to it) }
+                } else {
+                    agyQ.windowFor(WindowKind.FIVE_HOUR)?.let { add("GM" to it) }
+                }
+            }
+
+            val lowest = candidates.minByOrNull { (_, w) -> w.remainingPercent } ?: return "VIVE"
+            val (code, window) = lowest
+            val pct = window.displayPercent(mode).roundToInt().coerceIn(0, 100)
+            val spaced = "$code $pct%"
+            return if (spaced.length <= MAX_SHORT_CRITICAL_TEXT_LEN) spaced else "$code$pct%"
+        }
+
+        fun isLiveUpdatesSupported(): Boolean = Build.VERSION.SDK_INT >= 36
+
+        fun canPostPromotedNotifications(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < 36) return false
+            return try {
+                val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.canPostPromotedNotifications() == true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        /**
+         * Opens the per-app Live Updates (promoted notifications) settings page on Android 16+,
+         * falling back to standard app notification settings if unavailable on a given OEM build.
+         */
+        fun openPromotedNotificationSettings(context: Context): Boolean {
+            val pkg = context.packageName
+            if (Build.VERSION.SDK_INT >= 36) {
+                val promoIntent = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (promoIntent.resolveActivity(context.packageManager) != null) {
+                    try {
+                        context.startActivity(promoIntent)
+                        return true
+                    } catch (_: ActivityNotFoundException) {
+                    }
+                }
+            }
+            val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return try {
+                context.startActivity(fallback)
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
 
         fun restorePersistedState(context: Context) {
             val disk = loadPersistedEndsAt(context)
@@ -407,6 +599,17 @@ class ViveCodingService : Service() {
         }
 
         fun isRunningNow(): Boolean = _endsAtEpochMs.value > System.currentTimeMillis()
+
+        fun refreshNotificationIfRunning(context: Context) {
+            if (!isRunningNow()) return
+            val intent = Intent(context.applicationContext, ViveCodingService::class.java).apply {
+                action = ACTION_REBUILD_NOTIFICATION
+            }
+            try {
+                context.applicationContext.startService(intent)
+            } catch (_: Exception) {
+            }
+        }
 
         fun start(context: Context) {
             val app = context.applicationContext as? QuotaPulseApp
