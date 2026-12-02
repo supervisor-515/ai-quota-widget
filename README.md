@@ -1,4 +1,4 @@
-# QuotaPulse — AI Usage Limit Android Widget (v2.3.0)
+# QuotaPulse — AI Usage Limit Android Widget (v2.3.1)
 
 **Codex**, **Claude Code**, **Antigravity (`agy`)** 세 서비스의 **5시간 한도**와 **주간(7일) 한도**를 안드로이드 홈 화면 위젯·대시보드·빠른 설정 타일로 한눈에 모니터링하는 앱입니다.
 

@@ -102,6 +102,8 @@ class SecurePrefs(context: Context) {
         const val KEY_CODEX_ACCESS_TOKEN = "codex_access_token"
         const val KEY_CODEX_REFRESH_TOKEN = "codex_refresh_token"
         const val KEY_CODEX_ACCOUNT_ID = "codex_account_id"
+        const val KEY_CODEX_PKCE_VERIFIER = "codex_pkce_verifier"
+        const val KEY_CODEX_PKCE_STATE = "codex_pkce_state"
         const val KEY_CLAUDE_COOKIE = "claude_web_cookie"
         const val KEY_CLAUDE_SESSION_KEY = "claude_session_key"
         const val KEY_CLAUDE_OAUTH_TOKEN = "claude_oauth_token"

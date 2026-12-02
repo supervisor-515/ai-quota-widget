@@ -130,6 +130,8 @@ class CodexDirectFetcher(
                 .build()
             val req = Request.Builder()
                 .url("https://auth.openai.com/oauth/token")
+                .header("Accept", "application/json")
+                .header("User-Agent", OAUTH_USER_AGENT)
                 .post(form)
                 .build()
             client.newCall(req).execute().use { res ->
@@ -183,6 +185,7 @@ class CodexDirectFetcher(
 
     companion object {
         private const val CODEX_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+        private const val OAUTH_USER_AGENT = "codex_cli_rs/0.1.0"
         private const val WEB_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }

@@ -76,6 +76,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val codexOAuthPending: StateFlow<Boolean> = _codexOAuthPending.asStateFlow()
     private var pendingOAuthSession: OAuthFlowSession? = null
 
+    private val oauthLock = Any()
+    @Volatile
+    private var isAppInForeground = true
+    private var pendingCapturedCode: String? = null
+    private var consumedOAuthCode: String? = null
+    private var oauthExchangeInProgress = false
     @Volatile
     private var manualOAuthOverride = false
 
@@ -116,45 +122,136 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _statusMessage.value = str(R.string.sample_badge)
     }
 
+    fun setAppInForeground(inForeground: Boolean) {
+        isAppInForeground = inForeground
+        if (inForeground) {
+            completePendingCodexOAuthIfReady()
+        }
+    }
+
     fun startCodexBrowserOAuth(openUrlInBrowser: (String) -> Unit) {
-        manualOAuthOverride = false
+        synchronized(oauthLock) {
+            manualOAuthOverride = false
+            pendingCapturedCode = null
+            consumedOAuthCode = null
+            oauthExchangeInProgress = false
+        }
         val session = codexOAuth.createSession()
         pendingOAuthSession = session
         _codexOAuthPending.value = true
 
         viewModelScope.launch {
-            val res = codexOAuth.awaitCallbackAndExchange(session)
-            if (manualOAuthOverride) {
-                // Manual URL flow took over; suppress stale cancel message
+            val capture = codexOAuth.awaitCallbackCode(session)
+            if (manualOAuthOverride || capture.cancelled) {
                 return@launch
             }
-            _codexOAuthPending.value = false
-            _statusMessage.value = res.message
-            if (res.success) {
-                pendingOAuthSession = null
-                reloadCredentialStatus()
-                refreshNow()
+            if (!capture.code.isNullOrBlank()) {
+                val shouldExchangeNow = synchronized(oauthLock) {
+                    if (consumedOAuthCode == capture.code || oauthExchangeInProgress) {
+                        false
+                    } else if (isAppInForeground) {
+                        true
+                    } else {
+                        pendingCapturedCode = capture.code
+                        false
+                    }
+                }
+                if (shouldExchangeNow) {
+                    exchangeCapturedCodexCode(capture.code, session)
+                }
+            } else if (!capture.error.isNullOrBlank()) {
+                _codexOAuthPending.value = false
+                _statusMessage.value = capture.error
             }
         }
 
         openUrlInBrowser(session.authorizeUrl)
     }
 
-    fun completeCodexOAuthManualUrl(callbackUrl: String) {
-        val session = pendingOAuthSession ?: run {
+    fun handleCodexOAuthDeepLink(uri: Uri?) {
+        if (uri == null) return
+        if (uri.scheme != CodexOAuthManager.DEEP_LINK_SCHEME || uri.host != CodexOAuthManager.DEEP_LINK_HOST) return
+
+        val error = uri.getQueryParameter("error")
+        if (!error.isNullOrBlank()) {
+            _codexOAuthPending.value = false
+            _statusMessage.value = "OpenAI 로그인 오류: $error"
+            return
+        }
+        val code = uri.getQueryParameter("code")
+        if (code.isNullOrBlank()) return
+
+        val session = pendingOAuthSession ?: codexOAuth.loadPersistedSession() ?: run {
             _statusMessage.value = str(R.string.msg_login_cancel)
+            return
+        }
+        val returnedState = uri.getQueryParameter("state")
+        if (!returnedState.isNullOrBlank() && returnedState != session.state) {
+            _codexOAuthPending.value = false
+            _statusMessage.value = "OAuth 보안 상태(state)가 일치하지 않습니다. 다시 로그인해 주세요."
             return
         }
         manualOAuthOverride = true
         codexOAuth.cancelServer()
-        viewModelScope.launch {
-            val res = codexOAuth.completeFromRedirectUrl(callbackUrl, session)
+        exchangeCapturedCodexCode(code, session)
+    }
+
+    fun completePendingCodexOAuthIfReady() {
+        val code = synchronized(oauthLock) {
+            if (oauthExchangeInProgress) return
+            pendingCapturedCode
+        } ?: return
+        val session = pendingOAuthSession ?: codexOAuth.loadPersistedSession() ?: return
+        exchangeCapturedCodexCode(code, session)
+    }
+
+    fun completeCodexOAuthManualUrl(callbackUrl: String) {
+        val session = pendingOAuthSession ?: codexOAuth.loadPersistedSession() ?: run {
+            _statusMessage.value = str(R.string.msg_login_cancel)
+            return
+        }
+        val params = CodexOAuthManager.parseQueryParams(callbackUrl.trim().substringAfter("?", ""))
+        val error = params["error"]
+        if (!error.isNullOrBlank()) {
             _codexOAuthPending.value = false
-            _statusMessage.value = res.message
-            if (res.success) {
-                pendingOAuthSession = null
-                reloadCredentialStatus()
-                refreshNow()
+            _statusMessage.value = "OpenAI 로그인 오류: $error"
+            return
+        }
+        val code = params["code"] ?: run {
+            _statusMessage.value = "콜백 URL에서 code 파라미터를 찾을 수 없습니다"
+            return
+        }
+        val returnedState = params["state"]
+        if (!returnedState.isNullOrBlank() && returnedState != session.state) {
+            _statusMessage.value = "OAuth 보안 상태(state)가 일치하지 않습니다. 다시 로그인해 주세요."
+            return
+        }
+        manualOAuthOverride = true
+        codexOAuth.cancelServer()
+        exchangeCapturedCodexCode(code, session)
+    }
+
+    private fun exchangeCapturedCodexCode(code: String, session: OAuthFlowSession) {
+        synchronized(oauthLock) {
+            if (oauthExchangeInProgress || consumedOAuthCode == code) return
+            oauthExchangeInProgress = true
+            consumedOAuthCode = code
+            pendingCapturedCode = null
+        }
+        viewModelScope.launch {
+            try {
+                val res = codexOAuth.exchangeCodeForTokens(code, session.codeVerifier)
+                _codexOAuthPending.value = false
+                _statusMessage.value = res.message
+                if (res.success) {
+                    pendingOAuthSession = null
+                    reloadCredentialStatus()
+                    refreshNow()
+                }
+            } finally {
+                synchronized(oauthLock) {
+                    oauthExchangeInProgress = false
+                }
             }
         }
     }

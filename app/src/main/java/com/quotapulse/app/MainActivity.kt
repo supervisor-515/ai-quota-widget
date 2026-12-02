@@ -71,11 +71,31 @@ import com.quotapulse.app.ui.theme.MonoFont
 import com.quotapulse.app.ui.theme.Paper
 import com.quotapulse.app.ui.theme.PaperText
 
+import kotlinx.coroutines.flow.MutableStateFlow
+
 class MainActivity : ComponentActivity() {
 
+    private val pendingOAuthDeepLink = MutableStateFlow<Uri?>(null)
+
+    private fun captureOAuthDeepLink(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme == com.quotapulse.app.data.network.CodexOAuthManager.DEEP_LINK_SCHEME &&
+            uri.host == com.quotapulse.app.data.network.CodexOAuthManager.DEEP_LINK_HOST
+        ) {
+            pendingOAuthDeepLink.value = uri
+            intent.data = null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureOAuthDeepLink(intent)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        captureOAuthDeepLink(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -95,20 +115,35 @@ class MainActivity : ComponentActivity() {
                 val credentials by vm.credentials.collectAsState()
                 val codexOAuthPending by vm.codexOAuthPending.collectAsState()
                 val viveEndsAtMs by vm.viveEndsAtMs.collectAsState()
+                val oauthDeepLink by pendingOAuthDeepLink.collectAsState()
 
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 var hasNotifPerm by remember { mutableStateOf(vm.hasNotificationPermission()) }
                 var canPostPromotedNotif by remember { mutableStateOf(vm.canPostPromotedNotifications()) }
                 val snackbarHostState = remember { SnackbarHostState() }
 
-                // Refresh notification permission & Vibe Coding state whenever returning to the app
+                LaunchedEffect(oauthDeepLink) {
+                    val uri = oauthDeepLink ?: return@LaunchedEffect
+                    pendingOAuthDeepLink.value = null
+                    vm.setAppInForeground(true)
+                    vm.handleCodexOAuthDeepLink(uri)
+                }
+
+                // Refresh notification permission, OAuth pending exchange & Vibe Coding state on resume
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) {
-                            hasNotifPerm = vm.hasNotificationPermission()
-                            canPostPromotedNotif = vm.canPostPromotedNotifications()
-                            ViveCodingService.restorePersistedState(context)
-                            ViveCodingService.refreshNotificationIfRunning(context)
+                        when (event) {
+                            Lifecycle.Event.ON_RESUME -> {
+                                hasNotifPerm = vm.hasNotificationPermission()
+                                canPostPromotedNotif = vm.canPostPromotedNotifications()
+                                vm.setAppInForeground(true)
+                                ViveCodingService.restorePersistedState(context)
+                                ViveCodingService.refreshNotificationIfRunning(context)
+                            }
+                            Lifecycle.Event.ON_PAUSE -> {
+                                vm.setAppInForeground(false)
+                            }
+                            else -> Unit
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
