@@ -15,8 +15,8 @@ android {
         applicationId = "com.quotapulse.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "2.5.0"
+        versionCode = 17
+        versionName = "2.5.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -24,34 +24,35 @@ android {
         }
     }
 
-    // Shared signing key committed in /signing so builds from any machine (local, AGY, CI, cloud)
-    // carry the same signature and install over each other as updates.
-    val sharedSigning = rootProject.file("signing/signing.properties")
+    // Release signing key stays out of the repository. CI gets it from GitHub Secrets
+    // (QP_KEYSTORE_BASE64 decoded to QP_KEYSTORE_FILE, QP_KEYSTORE_PASSWORD); a local build can use a
+    // gitignored keystore.properties (storeFile, storePassword). Without either, release uses the debug key.
+    val localSigning = rootProject.file("keystore.properties")
         .takeIf { it.exists() }
         ?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
+    val releaseStoreFile = System.getenv("QP_KEYSTORE_FILE") ?: localSigning?.getProperty("storeFile")
+    val releaseStorePassword = System.getenv("QP_KEYSTORE_PASSWORD") ?: localSigning?.getProperty("storePassword")
+    val hasReleaseKey = !releaseStoreFile.isNullOrBlank() && !releaseStorePassword.isNullOrBlank()
 
     signingConfigs {
-        if (sharedSigning != null) {
-            create("shared") {
-                storeFile = rootProject.file("signing/" + sharedSigning.getProperty("storeFile"))
-                storePassword = sharedSigning.getProperty("storePassword")
-                keyAlias = sharedSigning.getProperty("keyAlias")
-                keyPassword = sharedSigning.getProperty("keyPassword")
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = localSigning?.getProperty("keyAlias") ?: "quotapulse"
+                keyPassword = releaseStorePassword
             }
         }
     }
 
     buildTypes {
-        debug {
-            if (sharedSigning != null) signingConfig = signingConfigs.getByName("shared")
-        }
         release {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName(if (sharedSigning != null) "shared" else "debug")
+            signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
         }
     }
 

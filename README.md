@@ -37,10 +37,5 @@
 
 ### 배포 (GitHub Actions → Releases)
 
-`main`에 push하면 Actions가 테스트 후 공용 키로 서명한 release APK를 빌드합니다. `app/build.gradle.kts`의 `versionName`이 새 값이면 `vX.Y.Z` 태그로 **GitHub Releases**에 `QuotaPulse-vX.Y.Z.apk`가 자동 게시됩니다. APK를 저장소에 커밋하지 않습니다 — 새 버전은 `versionCode`·`versionName`만 올려서 push.
+`main`에 push하면 Actions가 테스트 후 릴리스 키로 서명한 release APK를 빌드합니다. 키는 저장소에 없고 GitHub Secrets(`QP_KEYSTORE_BASE64`, `QP_KEYSTORE_PASSWORD`)에만 있으므로, 기존 설치 위에 업데이트되는 APK는 Releases에서 받은 것뿐입니다(로컬·클라우드 빌드는 debug 키). `app/build.gradle.kts`의 `versionName`이 새 값이면 `vX.Y.Z` 태그로 **GitHub Releases**에 `QuotaPulse-vX.Y.Z.apk`가 자동 게시됩니다. APK를 저장소에 커밋하지 않습니다 — 새 버전은 `versionCode`·`versionName`만 올려서 push.
 
-### 공용 서명키
-
-`signing/quotapulse-release.jks` + `signing/signing.properties`로 debug·release 모두 같은 키로 서명합니다. 로컬·AGY·CI·클라우드 어디서 빌드해도 기존 설치 위에 업데이트됩니다. (저장소는 private 유지)
-
-인증서 SHA-256: `29:55:31:25:1D:76:E5:24:BA:67:D6:CE:54:E5:C9:37:75:E3:BC:E0:DE:3C:EE:02:2A:99:A3:2F:DB:AA:82:1A`

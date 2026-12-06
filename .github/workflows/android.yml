@@ -23,7 +23,18 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
+      - name: Decode release keystore
+        if: github.event_name != 'pull_request'
+        env:
+          QP_KEYSTORE_BASE64: ${{ secrets.QP_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$QP_KEYSTORE_BASE64" ]; then echo "::error::QP_KEYSTORE_BASE64 secret is missing"; exit 1; fi
+          echo "$QP_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/quotapulse-release.jks"
+          echo "QP_KEYSTORE_FILE=$RUNNER_TEMP/quotapulse-release.jks" >> "$GITHUB_ENV"
+
       - name: Unit tests & signed release APK
+        env:
+          QP_KEYSTORE_PASSWORD: ${{ secrets.QP_KEYSTORE_PASSWORD }}
         run: ./gradlew testDebugUnitTest assembleRelease
 
       - name: Name APK by version

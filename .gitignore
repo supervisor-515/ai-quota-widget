@@ -16,4 +16,4 @@ __pycache__/
 *.pyc
 .venv/
 .kotlin/
-!signing/quotapulse-release.jks
+keystore.properties
