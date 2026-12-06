@@ -321,13 +321,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _statusMessage.value = if (wasRunning) {
             str(R.string.toast_vive_stop)
         } else {
-            "VIVE ● " + com.quotapulse.app.data.model.TimeFormatter.formatViveClock(curSettings.vibeDurationMinutes * 60_000L)
+            "VIBE ● " + com.quotapulse.app.data.model.TimeFormatter.formatViveClock(curSettings.vibeDurationMinutes * 60_000L)
         }
     }
 
     fun extendVibeCoding() {
         ViveCodingService.extendOneHour(app)
-        _statusMessage.value = "VIVE +1H"
+        _statusMessage.value = "VIBE +1H"
     }
 
     // --- Granular Notification Settings ---

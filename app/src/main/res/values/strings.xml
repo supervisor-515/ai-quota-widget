@@ -3,7 +3,7 @@
     <string name="app_name">QuotaPulse</string>
     <string name="web_login_title">LOGIN</string>
     <string name="standby_title">STANDBY</string>
-    <string name="tile_vive_label">VIVE</string>
+    <string name="tile_vive_label">VIBE</string>
 
     <!-- Widget picker (launcher) -->
     <string name="widget_all_label">QUOTA 4×3</string>
@@ -43,8 +43,8 @@
     <string name="home_header">QUOTAPULSE</string>
     <string name="home_lowest_label">LOWEST / %1$s 5H</string>
     <string name="home_sync">SYNC %1$s</string>
-    <string name="home_vive_cta">VIVE MODE %1$s →</string>
-    <string name="home_vive_cta_idle">VIVE MODE →</string>
+    <string name="home_vive_cta">VIBE MODE %1$s →</string>
+    <string name="home_vive_cta_idle">VIBE MODE →</string>
     <string name="home_refresh_a11y">새로고침</string>
 
     <!-- 5-3. 앱 / 연동 (CONNECT) -->
@@ -67,7 +67,7 @@
 
     <!-- 5-4. 앱 / 설정 (SETTINGS) -->
     <string name="settings_header">SETTINGS</string>
-    <string name="settings_vive">VIVE MODE</string>
+    <string name="settings_vive">VIBE MODE</string>
     <string name="settings_vive_standby">스탠바이</string>
     <string name="settings_vive_tile">타일 추가</string>
     <string name="settings_metric">표시</string>
@@ -111,18 +111,18 @@
     <string name="w_picker_opt_agy_gemini">AGY GEMINI</string>
     <string name="w_picker_opt_agy_cgpt">AGY C/GPT</string>
 
-    <!-- 5-7. Vive 모드 / 스탠바이 / 알림 / 타일 -->
-    <string name="vive_badge">VIVE ● %1$s</string>
+    <!-- 5-7. Vibe 모드 / 스탠바이 / 알림 / 타일 -->
+    <string name="vive_badge">VIBE ● %1$s</string>
     <string name="standby_menu_refresh">새로고침</string>
-    <string name="standby_menu_vive">VIVE 모드</string>
+    <string name="standby_menu_vive">VIBE 모드</string>
     <string name="standby_menu_night">야간 모드</string>
     <string name="standby_menu_close">닫기</string>
-    <string name="notif_vive_title">VIVE %1$s</string>
+    <string name="notif_vive_title">VIBE %1$s</string>
     <string name="notif_vive_body">GPT %1$s / CLAUDE %2$s / GEMINI %3$s</string>
     <string name="notif_vive_action_standby">STANDBY</string>
     <string name="notif_vive_action_refresh">REFRESH</string>
     <string name="notif_vive_action_stop">STOP</string>
-    <string name="notif_channel_vive_name">VIVE 모드</string>
+    <string name="notif_channel_vive_name">VIBE 모드</string>
     <string name="notif_channel_vive_desc">실시간 한도 및 남은 시간 표시</string>
     <string name="notif_reset_title">QUOTA RESET</string>
     <string name="notif_reset_body">%1$s %2$s → 100%%</string>
@@ -130,11 +130,11 @@
     <string name="notif_low_body">%1$s %2$s / %3$d%% / %4$s</string>
     <string name="notif_channel_alert_name">한도 알림</string>
     <string name="notif_channel_alert_desc">한도 리셋 및 저한도 경고</string>
-    <string name="tile_title">VIVE</string>
+    <string name="tile_title">VIBE</string>
     <string name="tile_on_sub">%1$s</string>
     <string name="tile_off_sub">OFF</string>
-    <string name="toast_vive_start">VIVE ● 2:00</string>
-    <string name="toast_vive_stop">VIVE OFF</string>
+    <string name="toast_vive_start">VIBE ● 2:00</string>
+    <string name="toast_vive_stop">VIBE OFF</string>
 
     <!-- 5-8. 오류 및 상태 메시지 -->
     <string name="msg_sync_ok">동기화 완료</string>
@@ -144,7 +144,7 @@
     <string name="msg_widget_added">위젯 추가 완료</string>
     <string name="msg_widget_exists">이미 추가된 위젯</string>
     <string name="msg_tile_added">타일 추가 완료</string>
-    <string name="msg_tile_manual">빠른 설정 → VIVE 타일 추가</string>
+    <string name="msg_tile_manual">빠른 설정 → VIBE 타일 추가</string>
     <string name="msg_disconnected">연동 해제</string>
     <string name="msg_test_sent">테스트 알림 발송</string>
     <string name="msg_need_perm">알림 권한 필요 ●</string>

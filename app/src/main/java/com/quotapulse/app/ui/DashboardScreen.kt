@@ -253,8 +253,7 @@ private fun EntryRow(
                 }
                 Spacer(Modifier.weight(1f))
                 entry.w7d?.let { w ->
-                    val r7 = TimeFormatter.formatWindowReset(w, nowMs)
-                    Mono("${stringResource(R.string.unit_weekly, w.shown(settings))} $r7".trim(), color = FgMuted, size = 10.sp)
+                    Mono(TimeFormatter.formatWeekly(w.shown(settings), w, nowMs), color = FgMuted, size = 10.sp)
                 }
             }
         }

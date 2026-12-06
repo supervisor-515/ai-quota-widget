@@ -340,7 +340,7 @@ class ViveCodingService : Service() {
 
         fun fmtLine(name: String, w5: com.quotapulse.app.data.model.QuotaWindow?, w7: com.quotapulse.app.data.model.QuotaWindow?): String {
             val reset = w5?.let { TimeFormatter.formatWindowReset(it, now) }.orEmpty()
-            val wk = w7?.let { getString(R.string.unit_weekly, it.displayPercent(mode).roundToInt()) }.orEmpty()
+            val wk = w7?.let { TimeFormatter.formatWeekly(it.displayPercent(mode).roundToInt(), it, now) }.orEmpty()
             return listOf("$name ${fmtNum(w5)}", reset, wk).filter { it.isNotBlank() }.joinToString(" · ")
         }
 
@@ -513,7 +513,7 @@ class ViveCodingService : Service() {
         /**
          * Formats the shortest, most urgent 5h quota summary for the Android 16 Live Update / Now Bar chip.
          * Always picks the window with the lowest remaining 5h percentage and keeps text <= 6 chars
-         * (e.g. "C 42%", "G 85%", "GM 72%", "GM100%", or "VIVE" when no data exists).
+         * (e.g. "C 42%", "G 85%", "GM 72%", "GM100%", or "VIBE" when no data exists).
          */
         fun formatShortCriticalText(
             snapshot: QuotaSnapshot,
@@ -538,7 +538,7 @@ class ViveCodingService : Service() {
                 }
             }
 
-            val lowest = candidates.minByOrNull { (_, w) -> w.remainingPercent } ?: return "VIVE"
+            val lowest = candidates.minByOrNull { (_, w) -> w.remainingPercent } ?: return "VIBE"
             val (code, window) = lowest
             val pct = window.displayPercent(mode).roundToInt().coerceIn(0, 100)
             val spaced = "$code $pct%"

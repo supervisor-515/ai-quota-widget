@@ -55,11 +55,11 @@ object WidgetBinder {
         else -> p.text
     }
 
-    /** "↻ 2H14 · WK 81" */
+    /** "↻ 2H14 · WK 81 ↻3D04" */
     fun meta(context: Context, entry: QuotaEntry, settings: AppSettings, nowMs: Long): String =
         listOfNotNull(
             entry.w5h?.let { TimeFormatter.formatWindowReset(it, nowMs) }?.takeIf { it.isNotBlank() },
-            entry.w7d?.let { context.getString(R.string.unit_weekly, it.shown(settings)) }
+            entry.w7d?.let { TimeFormatter.formatWeekly(it.shown(settings), it, nowMs) }
         ).joinToString(" · ")
 
     fun syncLabel(context: Context, snapshot: QuotaSnapshot, isRefreshing: Boolean, nowMs: Long): String = when {

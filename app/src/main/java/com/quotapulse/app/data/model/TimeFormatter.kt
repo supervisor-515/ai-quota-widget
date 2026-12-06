@@ -79,6 +79,12 @@ object TimeFormatter {
         return if (text.isNotEmpty()) "↻ $text" else ""
     }
 
+    /** Weekly label with its reset: "WK 81 ↻3D04" (or "WK 81" when the reset is unknown). */
+    fun formatWeekly(shown: Int, window: QuotaWindow, nowEpochMs: Long = System.currentTimeMillis()): String {
+        val reset = formatWindowReset(window, nowEpochMs).replace("↻ ", "↻")
+        return if (reset.isEmpty()) "WK $shown" else "WK $shown $reset"
+    }
+
     /** Elapsed time since last sync: "12M AGO" / "3H AGO". */
     fun formatAgo(epochMs: Long, nowEpochMs: Long = System.currentTimeMillis()): String {
         if (epochMs <= 0L) return "--"
@@ -86,7 +92,7 @@ object TimeFormatter {
         return if (min < 60L) "${min}M AGO" else "${min / 60L}H AGO"
     }
 
-    /** Vive remaining clock: "1:32". */
+    /** Vibe remaining clock: "1:32". */
     fun formatViveClock(remainingMs: Long): String {
         val totalMin = max(0L, (remainingMs + 59_999L) / 60_000L)
         return String.format(Locale.US, "%d:%02d", totalMin / 60L, totalMin % 60L)

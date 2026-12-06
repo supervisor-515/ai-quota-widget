@@ -13,7 +13,7 @@
 - 바이브코딩하는 개발자가 **GPT(Codex) · Claude Code · Gemini(Antigravity)** 세 AI의 사용 한도를 한눈에 보는 앱.
 - 한도는 두 종류: **5시간 한도**와 **주간(7일) 한도**. 둘 다 시간이 지나면 100%로 리셋된다.
 - 기본 표시는 **남은 %**(설정에서 "쓴 %"로 바꿀 수 있음).
-- 주요 화면: 홈 위젯(여러 크기), 앱(한도 / 연동 / 설정), **Vive 모드**(2시간 동안 1분마다 갱신), 가로 **스탠바이** 화면, 진행 알림, 빠른 설정 타일.
+- 주요 화면: 홈 위젯(여러 크기), 앱(한도 / 연동 / 설정), **Vibe 모드**(2시간 동안 1분마다 갱신), 가로 **스탠바이** 화면, 진행 알림, 빠른 설정 타일.
 - Antigravity는 Gemini 그룹과 Claude/GPT 그룹이 따로 있다.
 - Antigravity 한도 **수동 입력 기능은 없앴다.** 관련 문구(붙여넣기, 직접 입력 등)는 쓰지 마라.
 - **PC 브릿지도 없앴다.** 모든 데이터는 폰에서 각 서비스에 로그인해 가져온다. 브릿지·Wi-Fi 검색·데이터 출처 선택 관련 문구는 쓰지 마라.
@@ -26,7 +26,7 @@
 1. **설명 문장 금지.** "지금 제일 급한 건…", "~해 보세요", "~돼요" 같은 말 거는 문장, 친절한 안내 문구, 감탄사는 쓰지 않는다.
 2. **라벨은 짧게.** 명사 위주로 한두 단어. 숫자가 주인공이고 문구는 숫자에 붙는 꼬리표다.
 3. **영문 라벨은 대문자 + 모노 폰트 전제.** 예: `QUOTA / 5H`, `WK 81`, `LOGIN`, `STANDBY`.
-4. **시간 표기는 압축형.** `↻ 2H14`(2시간 14분 뒤 리셋), `↻ 0H47`, `↻ 3D04`, `3H AGO`, Vive 남은 시간 `1:32`.
+4. **시간 표기는 압축형.** `↻ 2H14`(2시간 14분 뒤 리셋), `↻ 0H47`, `↻ 3D04`, `3H AGO`, Vibe 남은 시간 `1:32`.
 5. **이모지 금지.** 기호는 `●` `↻` `→` `·` `/` 만 사용한다.
 6. **한국어/영어 혼용 기준.** 탭 이름, 설정 항목, 버튼처럼 사용자가 "읽고 고르는" 것은 한국어. 상태값과 단위, 헤더처럼 "흘끗 보는" 것은 영어 대문자. 한 화면 안에서는 섞여도 되지만, 같은 개념은 앱 전체에서 같은 표기를 쓴다(예: 주간은 어디서나 `WK`).
 
@@ -83,7 +83,7 @@
 | `home_header` | QUOTAPULSE |
 | `home_lowest_label` | 가장 낮은 한도 · {SERVICE} 5H |
 | `home_sync` | {hh:mm} 동기화 |
-| `home_vive_cta` | VIVE MODE · {1H32} → |
+| `home_vive_cta` | VIBE MODE · {1H32} → |
 | `home_refresh_a11y` | 새로고침 (접근성 라벨) |
 
 ### 5-3. 앱 · 연동 (CONNECT)
@@ -99,7 +99,7 @@
 | ID | 시안 문구 |
 |---|---|
 | `settings_header` | SETTINGS |
-| `settings_vive` | VIVE MODE |
+| `settings_vive` | VIBE MODE |
 | `settings_vive_standby` | STANDBY |
 | `settings_vive_tile` | TILE + |
 | `settings_metric` | 표시 |
@@ -133,22 +133,22 @@
 | `w_picker_title` | (위젯 서비스 선택 화면 제목) | 2×1 단일 설정 |
 | `w_picker_options` | GPT / CLAUDE / AGY / AGY · GEMINI / AGY · C/GPT | |
 
-### 5-7. Vive 모드 · 스탠바이 · 알림 · 타일
+### 5-7. Vibe 모드 · 스탠바이 · 알림 · 타일
 | ID | 시안 문구 |
 |---|---|
-| `vive_badge` | VIVE ● {1H32} |
+| `vive_badge` | VIBE ● {1H32} |
 | `standby_menu_refresh/vive/night/close` | (스탠바이 컨트롤 접근성 라벨 4개) |
-| `notif_vive_title` | VIVE {1:32} |
+| `notif_vive_title` | VIBE {1:32} |
 | `notif_vive_body` | GPT {62} · CLAUDE {18} · GEMINI {91} |
 | `notif_vive_actions` | STANDBY / REFRESH / STOP |
 | `notif_channel_vive` | (알림 채널 이름 + 설명, 시스템 설정에 노출) |
 | `notif_reset_title/body` | (한도 100% 리셋 알림) |
 | `notif_low_title/body` | (남은 한도 기준 이하 경고 알림) |
 | `notif_channel_alert` | (경고 알림 채널 이름 + 설명) |
-| `tile_title` | VIVE |
+| `tile_title` | VIBE |
 | `tile_on_sub` | {1:32} |
 | `tile_off_sub` | OFF |
-| `toast_vive_start/stop` | (Vive 시작·중지 시 짧은 피드백) |
+| `toast_vive_start/stop` | (Vibe 시작·중지 시 짧은 피드백) |
 
 ### 5-8. 오류·상태 메시지
 스낵바·토스트로 뜨는 메시지다. 이것도 한 줄, 최대 24자로 쓴다.

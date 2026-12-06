@@ -244,11 +244,12 @@ private fun Panel(entry: QuotaEntry, settings: AppSettings, nowMs: Long, modifie
             Spacer(Modifier.height(18.dp))
             DotBar(progress = w5h?.fillFraction(settings) ?: 0f, fill = if (low) Alert else Fg, track = TrackDark, pitch = 8.dp)
             Spacer(Modifier.height(12.dp))
-            val parts = listOfNotNull(
-                w5h?.let { TimeFormatter.formatWindowReset(it, nowMs) }?.takeIf { it.isNotBlank() },
-                entry.w7d?.let { stringResource(R.string.unit_weekly, it.shown(settings)) }
-            )
-            Mono(parts.joinToString(" · ").ifBlank { " " }, color = FgMuted, size = 12.sp)
+            val r5 = w5h?.let { TimeFormatter.formatWindowReset(it, nowMs) }.orEmpty()
+            Mono(r5.ifBlank { " " }, color = FgMuted, size = 12.sp)
+            entry.w7d?.let { w7 ->
+                Spacer(Modifier.height(6.dp))
+                Mono(TimeFormatter.formatWeekly(w7.shown(settings), w7, nowMs), color = FgMuted, size = 12.sp)
+            }
             Spacer(Modifier.weight(1f))
         }
     }

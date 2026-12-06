@@ -108,7 +108,7 @@ fun PreferencesScreen(
             Spacer(Modifier.height(22.dp))
         }
 
-        // VIVE card (paper)
+        // VIBE card (paper)
         item {
             Column(
                 modifier = Modifier

@@ -4,7 +4,7 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Crisp lightning bolt icon for Quick Settings tile ("Vive 코딩") -->
+    <!-- Crisp lightning bolt icon for Quick Settings tile ("Vibe 코딩") -->
     <path
         android:fillColor="#FFFFFF"
         android:pathData="M13,2L4,14h6l-1,8 9,-12h-6l1,-8z" />

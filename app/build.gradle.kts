@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,8 +15,8 @@ android {
         applicationId = "com.quotapulse.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "2.3.1"
+        versionCode = 15
+        versionName = "2.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -22,14 +24,34 @@ android {
         }
     }
 
+    // Shared signing key committed in /signing so builds from any machine (local, AGY, CI, cloud)
+    // carry the same signature and install over each other as updates.
+    val sharedSigning = rootProject.file("signing/signing.properties")
+        .takeIf { it.exists() }
+        ?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
+
+    signingConfigs {
+        if (sharedSigning != null) {
+            create("shared") {
+                storeFile = rootProject.file("signing/" + sharedSigning.getProperty("storeFile"))
+                storePassword = sharedSigning.getProperty("storePassword")
+                keyAlias = sharedSigning.getProperty("keyAlias")
+                keyPassword = sharedSigning.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (sharedSigning != null) signingConfig = signingConfigs.getByName("shared")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (sharedSigning != null) "shared" else "debug")
         }
     }
 

@@ -124,7 +124,7 @@ class ViveLiveChipTest {
         val empty = snapshotWith(
             codexWindows = listOf(window("gpt_wk", usedPercent = 50.0, kind = WindowKind.WEEKLY))
         )
-        assertEquals("VIVE", ViveCodingService.formatShortCriticalText(empty, DisplayMetricMode.REMAINING, true, now))
+        assertEquals("VIBE", ViveCodingService.formatShortCriticalText(empty, DisplayMetricMode.REMAINING, true, now))
     }
 
     @Test
