@@ -3,11 +3,11 @@ package com.quotapulse.app.data.model
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-enum class PaceLevel(val label: String) {
-    RELAXED("여유"),
-    ON_TRACK("적정"),
-    FAST("빠름"),
-    CRITICAL("초과 주의")
+enum class PaceLevel {
+    RELAXED,
+    ON_TRACK,
+    FAST,
+    CRITICAL
 }
 
 data class WindowPaceInfo(
@@ -23,28 +23,19 @@ data class WindowPaceInfo(
             DisplayMetricMode.REMAINING -> (1f - elapsedFrac).coerceIn(0f, 1f)
         }
     }
-
-    fun formatBurnEta(): String? {
-        val etaMs = estimatedDepletionMs ?: return null
-        if (etaMs <= 0L) return null
-        val totalMin = max(1L, etaMs / 60_000L)
-        val days = totalMin / (60L * 24L)
-        val hours = (totalMin % (60L * 24L)) / 60L
-        val mins = totalMin % 60L
-        val dur = when {
-            days > 0L -> "${days}일 ${hours}시간"
-            hours > 0L -> if (mins > 0L) "${hours}시간 ${mins}분" else "${hours}시간"
-            else -> "${mins}분"
-        }
-        return "현재 페이스 약 $dur 후 소진 예상"
-    }
 }
 
+/** Usage-time depletion forecast: [ms] of active use until the [kind] window runs out. */
+data class UsageEta(val ms: Long, val kind: WindowKind)
+
+/**
+ * Service that lasts longest if used now. [etaMs] is null when none of its windows would run out
+ * before resetting at the current usage pace (then [remainingPercent] decides).
+ */
 data class ProviderRecommendation(
     val bestLabel: String,
     val bestRemainingPercent: Int,
-    val summaryLine: String,
-    val soonestResetHint: String? = null
+    val eta: UsageEta? = null
 )
 
 /**
@@ -220,96 +211,58 @@ object QuotaAnalytics {
      * Usage-time based depletion forecast for one service: the active-use time until the first of its
      * 5H / weekly windows runs out. Null when neither would run out before resetting.
      */
+    fun usageEta(
+        provider: ProviderId,
+        w5h: QuotaWindow?,
+        w7d: QuotaWindow?,
+        history: Map<String, List<QuotaHistoryPoint>>,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): UsageEta? = listOfNotNull(w5h, w7d)
+        .mapNotNull { w ->
+            windowUsageEtaMs(w, history[historyKey(provider, w.id)].orEmpty(), nowEpochMs)?.let { UsageEta(it, w.kind) }
+        }
+        .minByOrNull { it.ms }
+
     fun usageEtaMs(
         provider: ProviderId,
         w5h: QuotaWindow?,
         w7d: QuotaWindow?,
         history: Map<String, List<QuotaHistoryPoint>>,
         nowEpochMs: Long = System.currentTimeMillis()
-    ): Long? = listOfNotNull(w5h, w7d)
-        .mapNotNull { w -> windowUsageEtaMs(w, history[historyKey(provider, w.id)].orEmpty(), nowEpochMs) }
-        .minOrNull()
+    ): Long? = usageEta(provider, w5h, w7d, history, nowEpochMs)?.ms
 
+    /** Current active-use pace for a window (% per active hour), or null without enough history. */
+    fun windowActiveRate(
+        provider: ProviderId,
+        window: QuotaWindow,
+        history: Map<String, List<QuotaHistoryPoint>>,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Double? {
+        val lookback = if (window.kind == WindowKind.WEEKLY) WEEKLY_MS else 2L * 86400_000L
+        return activeBurnRatePerHour(history[historyKey(provider, window.id)].orEmpty(), nowEpochMs, lookback)
+    }
+
+    /**
+     * Picks the service that lasts longest if used from now on: services that would not run out before
+     * their reset come first (ranked by remaining %), then the rest by usage-time ETA.
+     */
     fun recommendBestProvider(
         snapshot: QuotaSnapshot,
+        history: Map<String, List<QuotaHistoryPoint>> = emptyMap(),
         nowEpochMs: Long = System.currentTimeMillis()
     ): ProviderRecommendation? {
-        data class Candidate(
-            val label: String,
-            val rem5h: Double?,
-            val rem7d: Double?,
-            val effectiveRem: Double,
-            val soonestResetMs: Long?
-        )
+        data class Candidate(val label: String, val remaining: Double, val eta: UsageEta?)
 
-        val candidates = mutableListOf<Candidate>()
-
-        fun addCandidate(label: String, quota: ProviderQuota, group: String? = null) {
-            if (quota.status != ProviderStatus.OK && quota.status != ProviderStatus.STALE) return
-            val projected = quota.withAutoResetApplied(nowEpochMs)
-            val w5 = projected.windowFor(WindowKind.FIVE_HOUR, group)
-            val w7 = projected.windowFor(WindowKind.WEEKLY, group)
-            if (w5 == null && w7 == null) return
-            val r5 = w5?.remainingPercent
-            val r7 = w7?.remainingPercent
-            val effective = minOf(r5 ?: 100.0, r7 ?: 100.0)
-            val soonest = listOfNotNull(w5?.resetsAtEpochMs, w7?.resetsAtEpochMs)
-                .filter { it > nowEpochMs }
-                .minOrNull()
-            candidates.add(Candidate(label, r5, r7, effective, soonest))
+        val candidates = usageSeries(snapshot, nowEpochMs).mapNotNull { s ->
+            if (s.quota.status != ProviderStatus.OK && s.quota.status != ProviderStatus.STALE) return@mapNotNull null
+            if (s.w5h == null && s.w7d == null) return@mapNotNull null
+            val remaining = minOf(s.w5h?.remainingPercent ?: 100.0, s.w7d?.remainingPercent ?: 100.0)
+            Candidate(s.label, remaining, usageEta(s.quota.provider, s.w5h, s.w7d, history, nowEpochMs))
         }
-
-        addCandidate("Codex", snapshot[ProviderId.CODEX])
-        addCandidate("Claude", snapshot[ProviderId.CLAUDE])
-        val agy = snapshot[ProviderId.ANTIGRAVITY]
-        if (agy.windowFor(WindowKind.FIVE_HOUR, "Gemini") != null || agy.windowFor(WindowKind.WEEKLY, "Gemini") != null) {
-            addCandidate("Gemini", agy, "Gemini")
-        }
-        if (agy.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT") != null || agy.windowFor(WindowKind.WEEKLY, "Claude/GPT") != null) {
-            addCandidate("AGY C/GPT", agy, "Claude/GPT")
-        }
-
-        if (candidates.isEmpty()) return null
-
-        val sorted = candidates.sortedByDescending { it.effectiveRem }
-        val best = sorted.first()
-        val strained = sorted.filter { it.effectiveRem <= 25.0 }
-
-        val topOthers = sorted.drop(1).take(2).joinToString(" · ") {
-            "${it.label} ${it.effectiveRem.roundToInt()}%"
-        }
-        val summary = when {
-            best.effectiveRem <= 10.0 -> "모든 서비스 한도가 거의 소진되었습니다"
-            strained.isNotEmpty() -> {
-                val strainedName = strained.last().label
-                "$strainedName 여유 부족 · 지금 가장 여유: ${best.label} (${best.effectiveRem.roundToInt()}%)"
-            }
-            topOthers.isNotBlank() -> "가장 여유: ${best.label} ${best.effectiveRem.roundToInt()}%  ($topOthers)"
-            else -> "가장 여유: ${best.label} ${best.effectiveRem.roundToInt()}%"
-        }
-
-        // Find soonest reset among windows with noticeable usage (>= 20%)
-        val soonestReset = listOf(
-            "Codex" to snapshot[ProviderId.CODEX],
-            "Claude" to snapshot[ProviderId.CLAUDE],
-            "Antigravity" to snapshot[ProviderId.ANTIGRAVITY]
-        ).flatMap { (name, q) ->
-            if (q.status != ProviderStatus.OK && q.status != ProviderStatus.STALE) emptyList()
-            else q.withAutoResetApplied(nowEpochMs).windows
-                .filter { it.clampedUsedPercent >= 20.0 && (it.resetsAtEpochMs ?: 0L) > nowEpochMs }
-                .map { w -> Triple("$name ${w.label}", w.resetsAtEpochMs!!, w.resetsAtEpochMs - nowEpochMs) }
-        }.minByOrNull { it.third }
-
-        val resetHint = soonestReset?.let { (label, resetMs, _) ->
-            "가장 빠른 리셋: $label (${TimeFormatter.formatCountdown(resetMs, nowEpochMs = nowEpochMs)})"
-        }
-
-        return ProviderRecommendation(
-            bestLabel = best.label,
-            bestRemainingPercent = best.effectiveRem.roundToInt(),
-            summaryLine = summary,
-            soonestResetHint = resetHint
-        )
+        val best = candidates.maxWithOrNull(
+            compareBy<Candidate>({ it.eta == null && it.remaining > 0.5 }, { it.eta?.ms ?: 0L }, { it.remaining })
+        ) ?: return null
+        return ProviderRecommendation(best.label, best.remaining.roundToInt(), best.eta)
     }
 
     /**

@@ -2,7 +2,19 @@ package com.quotapulse.app.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import com.quotapulse.app.data.model.QuotaHistoryPoint
+import com.quotapulse.app.data.model.UsageEta
+import com.quotapulse.app.data.model.staleSinceMs
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.rotate
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -74,9 +86,13 @@ data class QuotaEntry(
     val w7d: QuotaWindow?
 )
 
-/** Usage-time based depletion forecast for this row (see QuotaAnalytics.usageEtaMs). */
-fun QuotaEntry.usageEtaMs(history: Map<String, List<QuotaHistoryPoint>>, nowMs: Long = System.currentTimeMillis()): Long? =
-    com.quotapulse.app.data.model.QuotaAnalytics.usageEtaMs(quota.provider, w5h, w7d, history, nowMs)
+/** Usage-time based depletion forecast for this row (see QuotaAnalytics.usageEta). */
+fun QuotaEntry.usageEta(history: Map<String, List<QuotaHistoryPoint>>, nowMs: Long = System.currentTimeMillis()): UsageEta? =
+    com.quotapulse.app.data.model.QuotaAnalytics.usageEta(quota.provider, w5h, w7d, history, nowMs)
+
+/** When this row's data is old or from a failed refresh: the time it was fetched, else null. */
+fun QuotaEntry.staleSinceMs(settings: AppSettings, nowMs: Long = System.currentTimeMillis()): Long? =
+    quota.staleSinceMs(nowMs, settings.refreshIntervalMinutes)
 
 fun quotaEntries(snapshot: QuotaSnapshot, split: Boolean, nowMs: Long = System.currentTimeMillis()): List<QuotaEntry> {
     val gpt = snapshot[ProviderId.CODEX].withAutoResetApplied(nowMs)
@@ -177,6 +193,48 @@ fun DotSparkline(values: List<Float>, modifier: Modifier = Modifier, rows: Int =
                 )
             }
         }
+    }
+}
+
+/** Refresh icon that spins while [spinning] — the one refresh affordance used on every screen. */
+@Composable
+fun RefreshGlyph(spinning: Boolean, modifier: Modifier = Modifier, tint: Color = Fg, size: Dp = 18.dp, contentDescription: String? = null) {
+    val transition = rememberInfiniteTransition(label = "refresh")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(800, easing = LinearEasing)),
+        label = "refreshAngle"
+    )
+    Icon(
+        Icons.Default.Refresh,
+        contentDescription = contentDescription,
+        tint = tint,
+        modifier = modifier.size(size).rotate(if (spinning) angle else 0f)
+    )
+}
+
+/**
+ * Sync label next to a refresh button: "SYNC…" while running, "SYNC ✓ 09:31" (or "SYNC FAIL ●") for a few
+ * seconds after a refresh, then the plain last-sync time.
+ */
+@Composable
+fun syncLabel(running: Boolean, finishedAtMs: Long, ok: Boolean, lastSyncMs: Long): Pair<String, Boolean> {
+    var flash by remember { mutableStateOf(false) }
+    LaunchedEffect(finishedAtMs) {
+        if (finishedAtMs > 0L && System.currentTimeMillis() - finishedAtMs < 5_000L) {
+            flash = true
+            delay(3_000L)
+        }
+        flash = false
+    }
+    val clock = com.quotapulse.app.data.model.TimeFormatter.formatClockTime(lastSyncMs)
+    return when {
+        running -> "SYNC…" to false
+        flash && ok -> "SYNC ✓ $clock" to false
+        flash -> "SYNC FAIL ●" to true
+        lastSyncMs > 0L -> "SYNC $clock" to false
+        else -> "" to false
     }
 }
 

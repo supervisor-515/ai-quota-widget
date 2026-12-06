@@ -60,7 +60,7 @@ class CodexOAuthManagerTest {
             code = 400,
             body = """{"error":"invalid_grant","error_description":"Authorization code expired"}"""
         )
-        assertEquals("토큰 교환 실패 (HTTP 400: Authorization code expired)", invalidGrant)
+        assertEquals("TOKEN FAIL · HTTP 400 · Authorization code expired", invalidGrant)
 
         val cfChallenge = CodexOAuthManager.describeTokenHttpError(
             code = 403,

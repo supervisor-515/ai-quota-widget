@@ -72,7 +72,12 @@ import com.quotapulse.app.ui.components.headlineEntries
 import com.quotapulse.app.ui.components.isLow
 import com.quotapulse.app.ui.components.numberColor
 import com.quotapulse.app.ui.components.shown
-import com.quotapulse.app.ui.components.usageEtaMs
+import com.quotapulse.app.ui.components.usageEta
+import com.quotapulse.app.ui.components.staleSinceMs
+import com.quotapulse.app.ui.components.RefreshGlyph
+import com.quotapulse.app.ui.components.syncLabel
+import com.quotapulse.app.data.model.UsageEta
+import com.quotapulse.app.data.network.RefreshStatus
 import com.quotapulse.app.ui.theme.Alert
 import com.quotapulse.app.ui.theme.DotFont
 import com.quotapulse.app.ui.theme.Fg
@@ -89,6 +94,7 @@ fun StandbyScreen(
     snapshot: QuotaSnapshot,
     settings: AppSettings,
     history: Map<String, List<QuotaHistoryPoint>>,
+    refreshStatus: RefreshStatus,
     viveEndsAtMs: Long,
     onRefresh: () -> Unit,
     onStartVive: () -> Unit,
@@ -154,6 +160,14 @@ fun StandbyScreen(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                // Refresh feedback that is visible even with the control bar hidden.
+                val (sync, syncAlert) = syncLabel(refreshStatus.running, refreshStatus.finishedAtMs, refreshStatus.ok, snapshot.lastSyncedEpochMs)
+                if (refreshStatus.running) {
+                    RefreshGlyph(spinning = true, tint = Fg, size = 13.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Mono(sync, color = if (syncAlert) Alert else if (refreshStatus.running) Fg else FgMuted, size = 11.sp, bold = refreshStatus.running || syncAlert)
+                Spacer(Modifier.width(14.dp))
                 Mono(stringResource(R.string.metric_remaining) + " / " + stringResource(R.string.unit_5h), color = FgMuted, size = 11.sp)
             }
             Spacer(Modifier.height(10.dp))
@@ -163,7 +177,8 @@ fun StandbyScreen(
                         entry = entry,
                         settings = settings,
                         nowMs = nowMs,
-                        etaMs = entry.usageEtaMs(history, nowMs),
+                        eta = entry.usageEta(history, nowMs),
+                        staleSince = entry.staleSinceMs(settings, nowMs),
                         modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     if (index < entries.lastIndex) {
@@ -187,8 +202,13 @@ fun StandbyScreen(
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                ControlButton(Icons.Default.Refresh, stringResource(R.string.standby_menu_refresh)) {
-                    touchedAt = System.currentTimeMillis(); onRefresh()
+                Box(
+                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable {
+                        touchedAt = System.currentTimeMillis(); onRefresh()
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    RefreshGlyph(spinning = refreshStatus.running, size = 20.dp, contentDescription = stringResource(R.string.standby_menu_refresh))
                 }
                 ControlButton(Icons.Default.Bolt, stringResource(R.string.standby_menu_vive), tint = if (viveActive) Fg else FgMuted) {
                     touchedAt = System.currentTimeMillis()
@@ -207,7 +227,7 @@ fun StandbyScreen(
 }
 
 @Composable
-private fun Panel(entry: QuotaEntry, settings: AppSettings, nowMs: Long, etaMs: Long?, modifier: Modifier = Modifier) {
+private fun Panel(entry: QuotaEntry, settings: AppSettings, nowMs: Long, eta: UsageEta?, staleSince: Long?, modifier: Modifier = Modifier) {
     val w5h = entry.w5h
     val low = w5h?.isLow(settings) == true
     val needsLogin = entry.quota.status == ProviderStatus.UNAUTHENTICATED
@@ -226,13 +246,19 @@ private fun Panel(entry: QuotaEntry, settings: AppSettings, nowMs: Long, etaMs: 
         }
         val numBoxHeight = with(density) { numSize.toDp() }
         Column(modifier = Modifier.fillMaxSize()) {
-            Mono(
-                text = if (low || needsLogin) "${entry.label} ●" else entry.label,
-                bold = true,
-                size = 12.sp,
-                spacing = 2.sp,
-                color = if (low || needsLogin) Alert else Fg
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Mono(
+                    text = if (low || needsLogin) "${entry.label} ●" else entry.label,
+                    bold = true,
+                    size = 12.sp,
+                    spacing = 2.sp,
+                    color = if (low || needsLogin) Alert else Fg
+                )
+                if (staleSince != null && !needsLogin) {
+                    Spacer(Modifier.width(10.dp))
+                    Mono(TimeFormatter.formatAgo(staleSince, nowMs), color = FgMuted, size = 11.sp)
+                }
+            }
             Spacer(Modifier.weight(1f))
             Box(modifier = Modifier.fillMaxWidth().height(numBoxHeight), contentAlignment = Alignment.BottomStart) {
                 if (needsLogin) {
@@ -241,7 +267,11 @@ private fun Panel(entry: QuotaEntry, settings: AppSettings, nowMs: Long, etaMs: 
                     DotNumber(
                         text = w5h?.shown(settings)?.toString() ?: stringResource(R.string.state_none),
                         size = numSize,
-                        color = if (w5h == null) Color(0xFF333333) else numberColor(w5h, settings)
+                        color = when {
+                            w5h == null -> Color(0xFF333333)
+                            staleSince != null && !low -> FgMuted
+                            else -> numberColor(w5h, settings)
+                        }
                     )
                 }
             }
@@ -254,9 +284,9 @@ private fun Panel(entry: QuotaEntry, settings: AppSettings, nowMs: Long, etaMs: 
                 Spacer(Modifier.height(6.dp))
                 Mono(TimeFormatter.formatWeekly(w7.shown(settings), w7, nowMs), color = FgMuted, size = 12.sp)
             }
-            if (etaMs != null && !needsLogin) {
+            if (eta != null && !needsLogin) {
                 Spacer(Modifier.height(6.dp))
-                Mono(TimeFormatter.formatUsageEta(etaMs), color = Alert, size = 12.sp, bold = true)
+                Mono(TimeFormatter.formatUsageEta(eta), color = Alert, size = 12.sp, bold = true)
             }
             Spacer(Modifier.weight(1f))
         }

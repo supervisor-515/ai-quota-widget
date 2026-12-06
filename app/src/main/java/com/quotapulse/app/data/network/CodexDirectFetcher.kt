@@ -38,7 +38,7 @@ class CodexDirectFetcher(
             return@withContext ProviderQuota(
                 provider = ProviderId.CODEX,
                 status = ProviderStatus.NOT_CONFIGURED,
-                errorMessage = "ChatGPT 웹 로그인 또는 OAuth 토큰을 설정해 주세요"
+                errorMessage = "NOT CONNECTED"
             )
         }
 
@@ -65,7 +65,7 @@ class CodexDirectFetcher(
                         provider = ProviderId.CODEX,
                         status = if (resp.code == 401 || resp.code == 403) ProviderStatus.UNAUTHENTICATED else ProviderStatus.ERROR,
                         sourceUsed = "oauth",
-                        errorMessage = "Codex API 오류 (HTTP ${resp.code})"
+                        errorMessage = "HTTP ${resp.code}"
                     )
                 }
             }
@@ -83,21 +83,21 @@ class CodexDirectFetcher(
                     provider = ProviderId.CODEX,
                     status = if (resp.code == 401 || resp.code == 403) ProviderStatus.UNAUTHENTICATED else ProviderStatus.ERROR,
                     sourceUsed = "web-cookie",
-                    errorMessage = "ChatGPT 사용량 조회 실패 (HTTP ${resp.code}) — 웹 로그인을 다시 시도해 주세요"
+                    errorMessage = "HTTP ${resp.code} → WEB LOGIN"
                 )
             }
             return@withContext ProviderQuota(
                 provider = ProviderId.CODEX,
                 status = ProviderStatus.UNAUTHENTICATED,
                 sourceUsed = "web-cookie",
-                errorMessage = "ChatGPT 웹 세션이 만료되었습니다. 다시 로그인해 주세요."
+                errorMessage = "LOGIN EXPIRED"
             )
         }
 
         ProviderQuota(
             provider = ProviderId.CODEX,
             status = ProviderStatus.UNAUTHENTICATED,
-            errorMessage = "Codex 인증이 만료되었습니다"
+            errorMessage = "LOGIN EXPIRED"
         )
     }
 

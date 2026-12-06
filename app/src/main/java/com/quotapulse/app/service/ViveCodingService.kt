@@ -28,6 +28,7 @@ import com.quotapulse.app.R
 import com.quotapulse.app.data.model.DisplayMetricMode
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.QuotaAnalytics
+import com.quotapulse.app.data.model.staleSinceMs
 import com.quotapulse.app.data.model.QuotaHistoryPoint
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.TimeFormatter
@@ -92,6 +93,16 @@ class ViveCodingService : Service() {
                 if (activeEnd > now) {
                     ensureForegroundStarted(app, activeEnd)
                     serviceScope.launch {
+                        val st = app.store.loadSettings()
+                        updateOngoingNotification(
+                            snapshot = app.store.loadSnapshot(),
+                            mode = st.displayMetricMode,
+                            splitAntigravity = st.splitAntigravityGroups,
+                            endAt = activeEnd,
+                            intervalMinutes = st.vibeIntervalMinutes.coerceIn(1, 10),
+                            pausedForScreenOff = false,
+                            syncing = true
+                        )
                         runSingleRefresh(forceAgyWeb = true)
                     }
                     return START_STICKY
@@ -260,12 +271,13 @@ class ViveCodingService : Service() {
         splitAntigravity: Boolean,
         endAt: Long,
         intervalMinutes: Int,
-        pausedForScreenOff: Boolean
+        pausedForScreenOff: Boolean,
+        syncing: Boolean = false
     ) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(
             NOTIFICATION_ID,
-            buildNotification(snapshot, mode, splitAntigravity, endAt, intervalMinutes, pausedForScreenOff)
+            buildNotification(snapshot, mode, splitAntigravity, endAt, intervalMinutes, pausedForScreenOff, syncing)
         )
     }
 
@@ -329,7 +341,8 @@ class ViveCodingService : Service() {
         splitAntigravity: Boolean,
         endAtEpochMs: Long,
         intervalMinutes: Int,
-        pausedForScreenOff: Boolean
+        pausedForScreenOff: Boolean,
+        syncing: Boolean = false
     ): Notification {
         val now = System.currentTimeMillis()
 
@@ -341,7 +354,7 @@ class ViveCodingService : Service() {
             w?.displayPercent(mode)?.roundToInt()?.toString() ?: "--"
 
         val history = (application as QuotaPulseApp).store.loadHistory()
-        val etas = mutableListOf<Pair<String, Long>>()
+        val etas = mutableListOf<Pair<String, com.quotapulse.app.data.model.UsageEta>>()
 
         fun fmtLine(
             name: String,
@@ -349,7 +362,14 @@ class ViveCodingService : Service() {
             w5: com.quotapulse.app.data.model.QuotaWindow?,
             w7: com.quotapulse.app.data.model.QuotaWindow?
         ): String {
-            val eta = QuotaAnalytics.usageEtaMs(provider, w5, w7, history, now)
+            val q = snapshot[provider]
+            val stale = q.staleSinceMs(now, intervalMinutes)
+            if (stale != null) {
+                // Stale: no forecast on old data, show its age instead.
+                return listOf("$name ${fmtNum(w5)}", "● ${TimeFormatter.formatAgo(stale, now)}")
+                    .joinToString(" · ")
+            }
+            val eta = QuotaAnalytics.usageEta(provider, w5, w7, history, now)
             eta?.let { etas.add(name to it) }
             val reset = w5?.let { TimeFormatter.formatWindowReset(it, now) }.orEmpty()
             val wk = w7?.let { TimeFormatter.formatWeekly(it.displayPercent(mode).roundToInt(), it, now) }.orEmpty()
@@ -416,8 +436,15 @@ class ViveCodingService : Service() {
         )
 
         val clock = TimeFormatter.formatViveClock(endAtEpochMs - now)
-        val title = getString(R.string.notif_vive_title, if (pausedForScreenOff) "$clock · SLEEP" else clock)
-        val soonest = etas.minByOrNull { it.second }
+        val clockLabel = when {
+            syncing -> "$clock · SYNC…"
+            pausedForScreenOff -> "$clock · SLEEP"
+            else -> clock
+        }
+        val title = getString(R.string.notif_vive_title, clockLabel)
+        val lastSync = snapshot.lastSyncedEpochMs
+        val subText = if (syncing) "SYNC…" else "SYNC ${TimeFormatter.formatClockTime(lastSync)}"
+        val soonest = etas.minByOrNull { it.second.ms }
         val summaryBody = getString(R.string.notif_vive_body, gpt5, claude5, gem5).let { body ->
             if (soonest == null) body else "${soonest.first} ${TimeFormatter.formatUsageEta(soonest.second)} · $body"
         }
@@ -434,6 +461,7 @@ class ViveCodingService : Service() {
                 title = title,
                 summaryBody = summaryBody,
                 expandedBody = expandedBody,
+                subText = subText,
                 shortChipText = shortChipText,
                 openPi = openPi,
                 refreshPi = refreshPi,
@@ -446,6 +474,7 @@ class ViveCodingService : Service() {
             .setSmallIcon(R.drawable.ic_tile_vive)
             .setContentTitle(title)
             .setContentText(summaryBody)
+            .setSubText(subText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(expandedBody))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -472,6 +501,7 @@ class ViveCodingService : Service() {
         title: String,
         summaryBody: String,
         expandedBody: String,
+        subText: String,
         shortChipText: String,
         openPi: PendingIntent,
         refreshPi: PendingIntent,
@@ -482,6 +512,7 @@ class ViveCodingService : Service() {
             .setSmallIcon(R.drawable.ic_tile_vive)
             .setContentTitle(title)
             .setContentText(summaryBody)
+            .setSubText(subText)
             .setStyle(Notification.BigTextStyle().bigText(expandedBody))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -519,7 +550,9 @@ class ViveCodingService : Service() {
 
         const val EXTEND_STEP_MS = 60L * 60_000L // +1 hour
         const val MAX_REMAINING_MS = 5L * 60L * 60_000L // Keep below Android 15 6h/24h dataSync budget
-        const val AGY_WEB_THROTTLE_MS = 3L * 60_000L // Throttle heavy offscreen WebView to once per 3 min
+        // Gemini (offscreen AGY WebView) now follows the Vibe interval (1 min by default). The small guard only
+        // stops the screen-on refresh from scraping twice within the same minute.
+        const val AGY_WEB_THROTTLE_MS = 45_000L
 
         private const val PREF_NAME = "quotapulse_vive_state"
         private const val KEY_ENDS_AT = "vive_ends_at_ms"

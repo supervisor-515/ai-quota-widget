@@ -38,6 +38,7 @@
     <string name="tab_quota">한도</string>
     <string name="tab_connect">연동</string>
     <string name="tab_settings">설정</string>
+    <string name="tab_analytics">분석</string>
 
     <!-- 5-2. 앱 / 한도(메인) -->
     <string name="home_header">QUOTAPULSE</string>
@@ -137,7 +138,6 @@
     <string name="toast_vive_stop">VIBE OFF</string>
 
     <!-- 5-8. 오류 및 상태 메시지 -->
-    <string name="msg_sync_ok">동기화 완료</string>
     <string name="msg_sync_fail">동기화 실패 ●</string>
     <string name="msg_login_ok">%1$s 연결됨</string>
     <string name="msg_login_cancel">로그인 취소</string>
@@ -157,8 +157,8 @@
     <string name="notif_channel_threshold_desc">저한도 경고</string>
     <string name="notif_critical_title">LOW QUOTA ●●</string>
     <string name="notif_vive_action_extend">+1H</string>
-    <string name="home_best">BEST %1$s %2$d</string>
-    <string name="home_eta">ETA %1$s</string>
+    <string name="home_best_safe">BEST %1$s %2$d · 리셋까지 여유</string>
+    <string name="home_best_eta">BEST %1$s · %2$s</string>
     <string name="home_vive_extend">+1H</string>
     <string name="settings_vive_duration">시간</string>
     <string name="settings_vive_interval">주기</string>
@@ -174,4 +174,49 @@
     <string name="settings_alert_services">알림 서비스</string>
     <string name="settings_alert_windows">알림 한도</string>
     <string name="settings_quiet">방해 금지</string>
+
+    <!-- Usage-time forecast ("1H20 쓰면 5H 소진") -->
+    <string name="notif_eta_title">곧 소진 ●</string>
+    <string name="settings_eta_alert">소진 예측</string>
+    <string name="settings_eta_minutes">%1$dM</string>
+
+    <!-- Web login -->
+    <string name="web_login_header">%1$s LOGIN</string>
+    <string name="web_login_done">DONE</string>
+    <string name="web_login_hint">로그인 → DONE</string>
+    <string name="web_login_hint_agy">SETTINGS → MODELS</string>
+    <string name="web_login_hint_agy_google">GOOGLE 로그인 → SETTINGS → MODELS</string>
+    <string name="web_login_hint_agy_signed_in">로그인됨 · SETTINGS → MODELS</string>
+    <string name="web_login_detected">● 감지됨 → DONE</string>
+    <string name="web_login_detected_agy">● GEMINI 5H %1$s · WK %2$s %3$s → DONE</string>
+    <string name="web_login_loading">LOADING</string>
+    <string name="web_login_failed">LOAD FAILED ●</string>
+    <string name="web_login_retry">RETRY</string>
+    <string name="web_login_google">GOOGLE LOGIN</string>
+
+    <!-- Analytics -->
+    <string name="an_header">ANALYTICS</string>
+    <string name="an_all">ALL</string>
+    <string name="an_metric_usage">5H %%</string>
+    <string name="an_metric_time">시간</string>
+    <string name="an_total_time">사용시간</string>
+    <string name="an_per_day">하루 평균</string>
+    <string name="an_rate">속도 %%/H</string>
+    <string name="an_used_5h">5H 소모</string>
+    <string name="an_used_wk">WK 소모</string>
+    <string name="an_active_days">사용일</string>
+    <string name="an_streak">최장 연속</string>
+    <string name="an_depl_5h">5H 소진</string>
+    <string name="an_depl_wk">WK 소진</string>
+    <string name="an_peak_hour">피크 시간</string>
+    <string name="an_peak_day">피크 요일</string>
+    <string name="an_by_hour">시간대</string>
+    <string name="an_heat">요일 × 시간</string>
+    <string name="an_daily">일별</string>
+    <string name="an_share">서비스 비중</string>
+    <string name="an_now">지금 페이스</string>
+    <string name="an_collecting">수집 중 · %1$dD</string>
+    <string name="an_empty">데이터 없음 · 갱신될 때마다 자동 수집</string>
+    <string name="an_eta_legend">\"쓰면 소진\" = 지금 속도로 계속 쓸 때 한도가 바닥나기까지 남은 사용시간 (쉬는 시간 제외)</string>
+    <string name="an_safe">리셋까지 여유</string>
 </resources>

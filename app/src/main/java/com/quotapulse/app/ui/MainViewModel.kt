@@ -16,6 +16,8 @@ import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderQuota
 import com.quotapulse.app.data.model.ProviderStatus
 import com.quotapulse.app.data.model.QuotaHistoryPoint
+import com.quotapulse.app.data.model.UsageLog
+import com.quotapulse.app.data.network.RefreshStatus
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.QuotaWindow
 import com.quotapulse.app.data.model.SingleWidgetTarget
@@ -63,8 +65,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val history: StateFlow<Map<String, List<QuotaHistoryPoint>>> = store.historyFlow
     val viveEndsAtMs: StateFlow<Long> = ViveCodingService.endsAtEpochMs
 
-    private val _isRefreshing = MutableStateFlow(false)
-    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+    val usageLog: StateFlow<UsageLog> = store.usageLogFlow
+    /** Shared with the Vibe service, widgets and standby: any refresh anywhere spins the same icon. */
+    val refreshStatus: StateFlow<RefreshStatus> = repo.refreshStatus
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -101,16 +104,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshNow() {
-        if (_isRefreshing.value) return
+        if (repo.refreshStatus.value.running) return
         viewModelScope.launch {
-            _isRefreshing.value = true
             try {
                 repo.refreshAll()
-                _statusMessage.value = str(R.string.msg_sync_ok)
             } catch (e: Exception) {
                 _statusMessage.value = str(R.string.msg_sync_fail)
-            } finally {
-                _isRefreshing.value = false
             }
         }
     }
@@ -175,7 +174,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val error = uri.getQueryParameter("error")
         if (!error.isNullOrBlank()) {
             _codexOAuthPending.value = false
-            _statusMessage.value = "OpenAI 로그인 오류: $error"
+            _statusMessage.value = "LOGIN ERROR · $error"
             return
         }
         val code = uri.getQueryParameter("code")
@@ -188,7 +187,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val returnedState = uri.getQueryParameter("state")
         if (!returnedState.isNullOrBlank() && returnedState != session.state) {
             _codexOAuthPending.value = false
-            _statusMessage.value = "OAuth 보안 상태(state)가 일치하지 않습니다. 다시 로그인해 주세요."
+            _statusMessage.value = "STATE MISMATCH ●"
             return
         }
         manualOAuthOverride = true
@@ -214,16 +213,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val error = params["error"]
         if (!error.isNullOrBlank()) {
             _codexOAuthPending.value = false
-            _statusMessage.value = "OpenAI 로그인 오류: $error"
+            _statusMessage.value = "LOGIN ERROR · $error"
             return
         }
         val code = params["code"] ?: run {
-            _statusMessage.value = "콜백 URL에서 code 파라미터를 찾을 수 없습니다"
+            _statusMessage.value = "NO AUTH CODE ●"
             return
         }
         val returnedState = params["state"]
         if (!returnedState.isNullOrBlank() && returnedState != session.state) {
-            _statusMessage.value = "OAuth 보안 상태(state)가 일치하지 않습니다. 다시 로그인해 주세요."
+            _statusMessage.value = "STATE MISMATCH ●"
             return
         }
         manualOAuthOverride = true
@@ -347,6 +346,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val adjustedCritical = cur.criticalThresholdUsedPercent.coerceAtLeast(safe + 5).coerceAtMost(99)
             cur.copy(thresholdUsedPercent = safe, criticalThresholdUsedPercent = adjustedCritical)
         }
+    }
+
+    fun updateNotifyOnEta(enabled: Boolean) {
+        updateSettings { it.copy(notifyOnEta = enabled) }
+    }
+
+    fun updateEtaAlertMinutes(minutes: Int) {
+        updateSettings { it.copy(etaAlertMinutes = minutes.coerceIn(10, 180)) }
     }
 
     fun updateNotifyOnCritical(enabled: Boolean) {

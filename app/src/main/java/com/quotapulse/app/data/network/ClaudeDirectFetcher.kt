@@ -28,7 +28,7 @@ class ClaudeDirectFetcher(
             return@withContext ProviderQuota(
                 provider = ProviderId.CLAUDE,
                 status = ProviderStatus.NOT_CONFIGURED,
-                errorMessage = "Claude 웹 로그인 또는 OAuth 토큰을 설정해 주세요"
+                errorMessage = "NOT CONNECTED"
             )
         }
 
@@ -55,7 +55,7 @@ class ClaudeDirectFetcher(
         webError ?: ProviderQuota(
             provider = ProviderId.CLAUDE,
             status = ProviderStatus.UNAUTHENTICATED,
-            errorMessage = "Claude 인증이 필요합니다"
+            errorMessage = "LOGIN REQUIRED"
         )
     }
 
@@ -96,9 +96,9 @@ class ClaudeDirectFetcher(
                         status = if (res.code == 401 || res.code == 403) ProviderStatus.UNAUTHENTICATED else ProviderStatus.ERROR,
                         sourceUsed = "web-cookie",
                         errorMessage = if (isChallenge) {
-                            "Cloudflare 보안 확인이 필요합니다 — 연동 탭에서 Claude 웹 로그인을 다시 열어주세요"
+                            "CLOUDFLARE → WEB LOGIN"
                         } else {
-                            "Claude 조직 조회 실패 (HTTP ${res.code})"
+                            "ORG HTTP ${res.code}"
                         }
                     )
                 }
@@ -107,7 +107,7 @@ class ClaudeDirectFetcher(
                 provider = ProviderId.CLAUDE,
                 status = ProviderStatus.ERROR,
                 sourceUsed = "web-cookie",
-                errorMessage = "Claude 조직 ID를 찾을 수 없습니다"
+                errorMessage = "NO ORG ID"
             )
 
             val (orgId, planLabel) = orgInfo
@@ -141,7 +141,7 @@ class ClaudeDirectFetcher(
                             provider = ProviderId.CLAUDE,
                             status = if (res.code == 401) ProviderStatus.UNAUTHENTICATED else ProviderStatus.ERROR,
                             sourceUsed = "web-cookie",
-                            errorMessage = if (res.code == 429) "Claude 요청 한도 초과(429) — 잠시 후 재시도" else "Claude 웹 세션 만료 (HTTP 401)"
+                            errorMessage = if (res.code == 429) "HTTP 429" else "LOGIN EXPIRED"
                         )
                     }
                 }
@@ -151,14 +151,14 @@ class ClaudeDirectFetcher(
                 provider = ProviderId.CLAUDE,
                 status = ProviderStatus.ERROR,
                 sourceUsed = "web-cookie",
-                errorMessage = "Claude 사용량 조회 실패 (HTTP $lastCode)"
+                errorMessage = "HTTP $lastCode"
             )
         } catch (e: Exception) {
             ProviderQuota(
                 provider = ProviderId.CLAUDE,
                 status = ProviderStatus.ERROR,
                 sourceUsed = "web-cookie",
-                errorMessage = "Claude 네트워크 오류: ${e.message}"
+                errorMessage = "OFFLINE"
             )
         }
     }
@@ -180,10 +180,10 @@ class ClaudeDirectFetcher(
                     return QuotaParsers.parseClaudeUsage(body = body, sourceTag = "oauth")
                 }
                 val message = when (res.code) {
-                    401 -> "Claude OAuth 토큰 만료(401) — 웹 로그인 전환을 권장합니다"
-                    403 -> "Claude OAuth 권한 부족(403) — user:profile 스코프가 필요합니다"
-                    429 -> "Anthropic OAuth API 요청 제한(429) — Claude 웹 로그인 전환을 권장합니다"
-                    else -> "Claude OAuth 오류 (HTTP ${res.code})"
+                    401 -> "OAUTH EXPIRED → WEB LOGIN"
+                    403 -> "OAUTH HTTP 403"
+                    429 -> "OAUTH HTTP 429 → WEB LOGIN"
+                    else -> "OAUTH HTTP ${res.code}"
                 }
                 ProviderQuota(
                     provider = ProviderId.CLAUDE,
@@ -197,7 +197,7 @@ class ClaudeDirectFetcher(
                 provider = ProviderId.CLAUDE,
                 status = ProviderStatus.ERROR,
                 sourceUsed = "oauth",
-                errorMessage = "Claude OAuth 네트워크 오류: ${e.message}"
+                errorMessage = "OFFLINE"
             )
         }
     }

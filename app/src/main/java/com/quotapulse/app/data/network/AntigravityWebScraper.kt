@@ -41,7 +41,7 @@ class AntigravityWebScraper(private val context: Context) {
             provider = ProviderId.ANTIGRAVITY,
             status = ProviderStatus.ERROR,
             sourceUsed = "agy-web",
-            errorMessage = "Antigravity 웹 페이지 로딩 시간 초과 — 다시 시도하거나 웹 로그인을 확인해 주세요"
+            errorMessage = "TIMEOUT"
         )
     }
 
@@ -116,7 +116,7 @@ class AntigravityWebScraper(private val context: Context) {
                                     provider = ProviderId.ANTIGRAVITY,
                                     status = ProviderStatus.UNAUTHENTICATED,
                                     sourceUsed = "agy-web",
-                                    errorMessage = "Antigravity 웹 로그인이 만료되었습니다. 연동 탭에서 다시 로그인해 주세요."
+                                    errorMessage = "LOGIN EXPIRED"
                                 )
                             )
                             return
@@ -156,7 +156,7 @@ class AntigravityWebScraper(private val context: Context) {
                                             provider = ProviderId.ANTIGRAVITY,
                                             status = ProviderStatus.ERROR,
                                             sourceUsed = "agy-web",
-                                            errorMessage = "Models 한도 화면을 찾지 못했습니다. 연동 탭에서 Antigravity 웹 로그인을 다시 열어 확인해 주세요."
+                                            errorMessage = "MODELS PAGE NOT FOUND"
                                         )
                                     )
                                 }
@@ -189,7 +189,7 @@ class AntigravityWebScraper(private val context: Context) {
                         provider = ProviderId.ANTIGRAVITY,
                         status = ProviderStatus.ERROR,
                         sourceUsed = "agy-web",
-                        errorMessage = "Antigravity 웹 조회 오류: ${e.message}"
+                        errorMessage = "ERROR · ${e.message}"
                     )
                 )
             }

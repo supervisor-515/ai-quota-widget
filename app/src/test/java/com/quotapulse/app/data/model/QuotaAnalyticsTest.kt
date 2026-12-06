@@ -32,7 +32,6 @@ class QuotaAnalyticsTest {
         assertEquals(PaceLevel.FAST, pace.paceLevel)
         assertNotNull(pace.estimatedDepletionMs)
         assertTrue(pace.estimatedDepletionMs!! in (50L * 60_000L)..(70L * 60_000L))
-        assertTrue(pace.formatBurnEta()!!.contains("소진 예상"))
     }
 
     @Test
@@ -64,13 +63,33 @@ class QuotaAnalyticsTest {
             )
         )
 
-        val rec = QuotaAnalytics.recommendBestProvider(snapshot, now)
+        val rec = QuotaAnalytics.recommendBestProvider(snapshot, nowEpochMs = now)
         assertNotNull(rec)
-        assertEquals("Gemini", rec!!.bestLabel)
+        assertEquals("GEMINI", rec!!.bestLabel)
         assertEquals(90, rec.bestRemainingPercent)
-        assertTrue(rec.summaryLine.contains("Claude"))
-        assertTrue(rec.summaryLine.contains("Gemini"))
-        assertTrue(rec.soonestResetHint!!.contains("Claude"))
+        assertEquals(null, rec.eta)
+    }
+
+    @Test
+    fun recommendBestProvider_prefersServiceThatLastsUntilReset() {
+        val now = 1_700_000_000_000L
+        val hist = mapOf(QuotaAnalytics.historyKey(ProviderId.CLAUDE, "c5") to twoSessions(now))
+        // Claude has more left (70%) but at 20%/h runs out in 3H30, before its 4H reset.
+        // GPT has less (40%) but no burn history, so it lasts until reset.
+        val snapshot = QuotaSnapshot(
+            providers = mapOf(
+                ProviderId.CODEX to ProviderQuota(
+                    ProviderId.CODEX, status = ProviderStatus.OK,
+                    windows = listOf(QuotaWindow("g5", "5H", kind = WindowKind.FIVE_HOUR, usedPercent = 60.0, resetsAtEpochMs = now + 4 * 60 * min))
+                ),
+                ProviderId.CLAUDE to ProviderQuota(
+                    ProviderId.CLAUDE, status = ProviderStatus.OK,
+                    windows = listOf(QuotaWindow("c5", "5H", kind = WindowKind.FIVE_HOUR, usedPercent = 30.0, resetsAtEpochMs = now + 4 * 60 * min))
+                )
+            )
+        )
+        val rec = QuotaAnalytics.recommendBestProvider(snapshot, hist, now)
+        assertEquals("GPT", rec!!.bestLabel)
     }
 
     @Test
@@ -157,8 +176,44 @@ class QuotaAnalyticsTest {
     }
 
     @Test
-    fun formatUsageEta_isCompact() {
-        assertEquals("ETA 1H20", TimeFormatter.formatUsageEta(80 * min))
-        assertEquals("ETA 1D06", TimeFormatter.formatUsageEta(30 * 60 * min))
+    fun formatUsageEta_namesTheWindow() {
+        assertEquals("1H20 쓰면 5H 소진", TimeFormatter.formatUsageEta(UsageEta(80 * min, WindowKind.FIVE_HOUR)))
+        assertEquals("1D06 쓰면 WK 소진", TimeFormatter.formatUsageEta(UsageEta(30 * 60 * min, WindowKind.WEEKLY)))
+    }
+
+    @Test
+    fun usageLog_recordsHourlyUsageAndDepletion() {
+        val zone = java.time.ZoneOffset.UTC
+        val base = 1_700_000_000_000L / 3_600_000L * 3_600_000L // hour boundary
+        fun snap(used: Double) = QuotaSnapshot(
+            providers = mapOf(
+                ProviderId.CLAUDE to ProviderQuota(
+                    ProviderId.CLAUDE, status = ProviderStatus.OK,
+                    windows = listOf(QuotaWindow("c5", "5H", kind = WindowKind.FIVE_HOUR, usedPercent = used, resetsAtEpochMs = base + 5 * 60 * min))
+                )
+            )
+        )
+        var log = UsageLog()
+        log = UsageLog.record(log, snap(10.0), base)
+        log = UsageLog.record(log, snap(20.0), base + 5 * min)   // +10%, 5 min active
+        log = UsageLog.record(log, snap(20.0), base + 10 * min)  // idle
+        log = UsageLog.record(log, snap(100.0), base + 40 * min) // +80%, capped 15 min active, depleted
+        val buckets = log.series[UsageLog.CLAUDE]!!
+        assertEquals(1, buckets.size)
+        assertEquals(90.0, buckets[0].used5h, 0.01)
+        assertEquals(20.0, buckets[0].activeMin, 0.01)
+        assertEquals(1, log.depletions["CLAUDE:5H"]!!.size)
+
+        val a = UsageAnalysis.compute(log, null, 7, UsageAnalysis.Companion.Metric.TIME, base + 50 * min, zone)
+        assertTrue(a.hasData)
+        assertEquals(20.0, a.activeMinutes, 0.01)
+        assertEquals(1, a.depletions5h)
+        val hour = java.time.Instant.ofEpochMilli(base).atZone(zone).hour
+        assertEquals(hour, a.peakHour)
+    }
+
+    @Test
+    fun formatUsageEtaShort_isCompact() {
+        assertEquals("1H20 소진", TimeFormatter.formatUsageEtaShort(80 * min))
     }
 }

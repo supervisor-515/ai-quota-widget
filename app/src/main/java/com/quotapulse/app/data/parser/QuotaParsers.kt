@@ -104,7 +104,7 @@ object QuotaParsers {
             windows = windows,
             updatedAtEpochMs = nowEpochMs,
             limitReached = limitReached,
-            errorMessage = if (windows.isEmpty() && rateLimit == null) "사용량 윈도우 정보가 없습니다" else null
+            errorMessage = if (windows.isEmpty() && rateLimit == null) "NO QUOTA DATA" else null
         )
     }
 
@@ -168,7 +168,7 @@ object QuotaParsers {
             windows = windows,
             updatedAtEpochMs = nowEpochMs,
             limitReached = limitReached,
-            errorMessage = if (windows.isEmpty()) "Claude 구독 한도 정보가 없습니다 (Free 플랜이거나 만료됨)" else null
+            errorMessage = if (windows.isEmpty()) "NO QUOTA DATA · FREE PLAN?" else null
         )
     }
 

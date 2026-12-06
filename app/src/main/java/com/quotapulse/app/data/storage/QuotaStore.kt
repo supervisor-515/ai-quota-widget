@@ -11,6 +11,8 @@ import com.quotapulse.app.data.model.QuotaHistoryPoint
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.QuotaWindow
 import com.quotapulse.app.data.model.SingleWidgetTarget
+import com.quotapulse.app.data.model.UsageBucket
+import com.quotapulse.app.data.model.UsageLog
 import com.quotapulse.app.data.model.WindowKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +23,7 @@ import kotlin.math.abs
 
 class QuotaStore(context: Context) {
 
+    private val usageLogFile = java.io.File(context.applicationContext.filesDir, "usage_log.json")
     private val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     val secure = SecurePrefs(context.applicationContext)
 
@@ -37,6 +40,36 @@ class QuotaStore(context: Context) {
 
     private val _historyFlow = MutableStateFlow(loadHistory())
     val historyFlow: StateFlow<Map<String, List<QuotaHistoryPoint>>> = _historyFlow.asStateFlow()
+
+    private val _usageLogFlow = MutableStateFlow(loadUsageLog())
+    val usageLogFlow: StateFlow<UsageLog> = _usageLogFlow.asStateFlow()
+
+    fun loadUsageLog(): UsageLog = synchronized(usageLogFile) {
+        if (!usageLogFile.exists()) return UsageLog()
+        try {
+            json.decodeFromString<UsageLog>(usageLogFile.readText())
+        } catch (_: Exception) {
+            UsageLog()
+        }
+    }
+
+    private fun saveUsageLog(log: UsageLog) = synchronized(usageLogFile) {
+        try {
+            val tmp = java.io.File(usageLogFile.parentFile, usageLogFile.name + ".tmp")
+            tmp.writeText(json.encodeToString(log))
+            tmp.renameTo(usageLogFile)
+        } catch (_: Exception) {
+        }
+        _usageLogFlow.value = log
+    }
+
+    /** Folds a fresh snapshot into the 90-day usage log behind the analytics tab. */
+    fun recordUsage(snapshot: QuotaSnapshot, nowMs: Long = System.currentTimeMillis()) {
+        if (snapshot.isDemoData) return
+        synchronized(usageLogFile) {
+            saveUsageLog(UsageLog.record(loadUsageLog(), snapshot, nowMs))
+        }
+    }
 
     fun loadSnapshot(): QuotaSnapshot {
         val raw = prefs.getString(KEY_SNAPSHOT, null) ?: return QuotaSnapshot()
@@ -98,6 +131,7 @@ class QuotaStore(context: Context) {
      */
     fun recordSnapshotHistory(snapshot: QuotaSnapshot, nowMs: Long = System.currentTimeMillis()) {
         if (snapshot.isDemoData) return
+        recordUsage(snapshot, nowMs)
         val cutoff = nowMs - HISTORY_RETENTION_MS
         val mutable = loadHistory().mapValues { it.value.filter { pt -> pt.epochMs >= cutoff }.toMutableList() }.toMutableMap()
         var changed = false
@@ -131,6 +165,16 @@ class QuotaStore(context: Context) {
         val prefix = "${providerId.name}:"
         val filtered = loadHistory().filterKeys { !it.startsWith(prefix) }
         saveHistory(filtered)
+        // The usage log keeps its long-term analytics, but drops the "last sample" so a reconnect starts clean.
+        synchronized(usageLogFile) {
+            val log = loadUsageLog()
+            val labels = when (providerId) {
+                ProviderId.CODEX -> listOf(UsageLog.GPT)
+                ProviderId.CLAUDE -> listOf(UsageLog.CLAUDE)
+                ProviderId.ANTIGRAVITY -> listOf(UsageLog.GEMINI, UsageLog.AGY_CGPT)
+            }
+            saveUsageLog(log.copy(last = log.last.filterKeys { k -> labels.none { k.startsWith("$it:") } }))
+        }
     }
 
     fun saveSingleWidgetTarget(appWidgetId: Int, target: SingleWidgetTarget) {
@@ -275,7 +319,36 @@ class QuotaStore(context: Context) {
             )
         )
         _historyFlow.value = demoHistory
+        _usageLogFlow.value = demoUsageLog(nowMs)
         return demo
+    }
+
+    /** Synthetic 30-day usage so the analytics tab is previewable in SAMPLE mode (never persisted). */
+    private fun demoUsageLog(nowMs: Long): UsageLog {
+        val hourMs = 3_600_000L
+        val nowHour = nowMs / hourMs
+        val rnd = java.util.Random(42)
+        val series = mutableMapOf<String, MutableList<UsageBucket>>()
+        val weights = mapOf(UsageLog.GPT to 0.7, UsageLog.CLAUDE to 1.0, UsageLog.GEMINI to 0.4, UsageLog.AGY_CGPT to 0.25)
+        val zone = java.time.ZoneId.systemDefault()
+        for (h in (nowHour - 30 * 24)..nowHour) {
+            val t = java.time.Instant.ofEpochMilli(h * hourMs).atZone(zone)
+            val workHour = t.hour in 10..12 || t.hour in 14..18 || t.hour in 21..23
+            val weekend = t.dayOfWeek.value >= 6
+            val p = when { workHour && !weekend -> 0.75; workHour -> 0.35; t.hour in 1..7 -> 0.02; else -> 0.12 }
+            for ((key, w) in weights) {
+                if (rnd.nextDouble() > p * w) continue
+                val active = 10.0 + rnd.nextDouble() * 50.0
+                val rate = 12.0 + rnd.nextDouble() * 18.0 * w
+                series.getOrPut(key) { mutableListOf() }.add(UsageBucket(h, active / 60.0 * rate, active / 60.0 * rate / 9.0, active))
+            }
+        }
+        val depl = mapOf(
+            "${UsageLog.CLAUDE}:5H" to listOf(nowMs - 2 * 86_400_000L, nowMs - 9 * 86_400_000L, nowMs - 16 * 86_400_000L),
+            "${UsageLog.GPT}:5H" to listOf(nowMs - 5 * 86_400_000L),
+            "${UsageLog.CLAUDE}:WK" to listOf(nowMs - 20 * 86_400_000L)
+        )
+        return UsageLog(series = series, depletions = depl, firstSampleMs = nowMs - 30L * 86_400_000L)
     }
 
     companion object {

@@ -4,6 +4,8 @@ import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderQuota
 import com.quotapulse.app.data.model.ProviderStatus
+import com.quotapulse.app.data.model.QuotaAnalytics
+import com.quotapulse.app.data.model.QuotaHistoryPoint
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.QuotaWindow
 import com.quotapulse.app.data.model.WindowKind
@@ -141,5 +143,37 @@ class AlertEvaluatorTest {
         val demo = snapshotWith(95.0).copy(isDemoData = true)
         val r = AlertEvaluator.evaluate(demo, emptyMap(), settings, currentHour = 12)
         assertTrue(r.events.isEmpty())
+    }
+
+    @Test
+    fun etaAlert_firesOncePerCycleWhenForecastIsShort() {
+        val now = 1_700_000_000_000L
+        val min = 60_000L
+        val settings = AppSettings(
+            notifyOnThreshold = false,
+            notifyOnCritical = false,
+            notifyOnEta = true,
+            etaAlertMinutes = 30,
+            quietHoursEnabled = false
+        )
+        // 30 minutes of steady use: +10% -> 20%/active hour
+        fun hist(end: Double) = mapOf(
+            QuotaAnalytics.historyKey(ProviderId.CLAUDE, "claude_5h") to
+                (0..6).map { QuotaHistoryPoint(now - 30 * min + it * 5 * min, end - 10.0 + it * 10.0 / 6) }
+        )
+        val reset = now + 4 * 60 * min
+        val r1 = AlertEvaluator.evaluate(snapshotWith(60.0, reset), emptyMap(), settings, 12, nowEpochMs = now, history = hist(60.0))
+        assertTrue(r1.events.isEmpty())
+        // 40% left = 2H of use -> no alert yet
+        val r2 = AlertEvaluator.evaluate(snapshotWith(60.0, reset), r1.updatedStates, settings, 12, nowEpochMs = now, history = hist(60.0))
+        assertTrue(r2.events.isEmpty())
+        // 8% left = 24 min of use -> alert
+        val r3 = AlertEvaluator.evaluate(snapshotWith(92.0, reset), r2.updatedStates, settings, 12, nowEpochMs = now, history = hist(92.0))
+        assertEquals(1, r3.events.size)
+        assertEquals(AlertType.ETA_DEPLETION, r3.events[0].type)
+        assertTrue(r3.events[0].etaMs!! in 20 * min..28 * min)
+        // Still short -> no repeat
+        val r4 = AlertEvaluator.evaluate(snapshotWith(94.0, reset), r3.updatedStates, settings, 12, nowEpochMs = now, history = hist(94.0))
+        assertTrue(r4.events.isEmpty())
     }
 }

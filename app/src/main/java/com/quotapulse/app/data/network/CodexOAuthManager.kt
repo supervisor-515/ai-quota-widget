@@ -150,7 +150,7 @@ class CodexOAuthManager(
                 val remainingMs = (deadlineMs - System.currentTimeMillis()).toInt()
                 if (remainingMs <= 0) {
                     return@withContext OAuthCallbackCapture(
-                        error = "로그인 대기 시간이 초과되었습니다. 다시 시도해 주세요."
+                        error = "LOGIN TIMEOUT ●"
                     )
                 }
                 server.soTimeout = remainingMs
@@ -192,25 +192,25 @@ class CodexOAuthManager(
 
                     when {
                         !error.isNullOrBlank() -> {
-                            val html = buildResultHtml(false, "로그인이 취소되었거나 오류가 발생했습니다 ($error).", null)
+                            val html = buildResultHtml(false, "LOGIN ERROR · $error", null)
                             writeHttpResponse(clientSock, "200 OK", "text/html; charset=utf-8", html)
-                            OAuthCallbackCapture(error = "OpenAI 로그인 오류: $error")
+                            OAuthCallbackCapture(error = "LOGIN ERROR · $error")
                         }
                         code.isNullOrBlank() -> {
-                            val html = buildResultHtml(false, "인증 코드가 전달되지 않았습니다.", null)
+                            val html = buildResultHtml(false, "NO AUTH CODE", null)
                             writeHttpResponse(clientSock, "200 OK", "text/html; charset=utf-8", html)
-                            OAuthCallbackCapture(error = "인증 코드가 없습니다")
+                            OAuthCallbackCapture(error = "NO AUTH CODE ●")
                         }
                         returnedState != session.state -> {
-                            val html = buildResultHtml(false, "보안 상태(state) 검증에 실패했습니다.", null)
+                            val html = buildResultHtml(false, "STATE MISMATCH", null)
                             writeHttpResponse(clientSock, "200 OK", "text/html; charset=utf-8", html)
-                            OAuthCallbackCapture(error = "OAuth state 불일치")
+                            OAuthCallbackCapture(error = "STATE MISMATCH ●")
                         }
                         else -> {
                             val deepLink = buildDeepLinkUrl(code, returnedState)
                             val html = buildResultHtml(
                                 success = true,
-                                message = "인증이 완료되었습니다. QuotaPulse 앱으로 이동해 토큰을 저장합니다.",
+                                message = "GPT 연결됨 → QUOTAPULSE",
                                 redirectUrl = deepLink
                             )
                             writeHttpResponse(clientSock, "200 OK", "text/html; charset=utf-8", html)
@@ -223,14 +223,14 @@ class CodexOAuthManager(
                 }
             }
             @Suppress("UNREACHABLE_CODE")
-            OAuthCallbackCapture(error = "로그인 대기 시간이 초과되었습니다")
+            OAuthCallbackCapture(error = "LOGIN TIMEOUT ●")
         } catch (_: SocketTimeoutException) {
-            OAuthCallbackCapture(error = "로그인 대기 시간이 초과되었습니다. 다시 시도해 주세요.")
+            OAuthCallbackCapture(error = "LOGIN TIMEOUT ●")
         } catch (e: Exception) {
             if (activeServer == null) {
-                OAuthCallbackCapture(cancelled = true, error = "로그인이 취소되었습니다")
+                OAuthCallbackCapture(cancelled = true, error = "LOGIN CANCELLED")
             } else {
-                OAuthCallbackCapture(error = "로컬 콜백 오류: ${e.message}")
+                OAuthCallbackCapture(error = "CALLBACK ERROR · ${e.message}")
             }
         } finally {
             try {
@@ -256,13 +256,13 @@ class CodexOAuthManager(
         val params = parseQueryParams(query)
         val error = params["error"]
         if (!error.isNullOrBlank()) {
-            return OAuthExchangeResult(false, "OpenAI 로그인 오류: $error")
+            return OAuthExchangeResult(false, "LOGIN ERROR · $error")
         }
         val code = params["code"]
-            ?: return OAuthExchangeResult(false, "콜백 URL에서 code 파라미터를 찾을 수 없습니다")
+            ?: return OAuthExchangeResult(false, "NO AUTH CODE ●")
         val returnedState = params["state"]
         if (!returnedState.isNullOrBlank() && returnedState != session.state) {
-            return OAuthExchangeResult(false, "OAuth 보안 상태(state)가 일치하지 않습니다. 다시 로그인해 주세요.")
+            return OAuthExchangeResult(false, "STATE MISMATCH ●")
         }
         return exchangeCodeForTokens(code, session.codeVerifier)
     }
@@ -306,7 +306,7 @@ class CodexOAuthManager(
                         val idToken = obj["id_token"]?.jsonPrimitive?.contentOrNull
 
                         if (accessToken.isNullOrBlank()) {
-                            return@withContext OAuthExchangeResult(false, "응답에 access_token이 없습니다")
+                            return@withContext OAuthExchangeResult(false, "NO ACCESS TOKEN ●")
                         }
                         secure?.putSecret(SecurePrefs.KEY_CODEX_ACCESS_TOKEN, accessToken)
                         if (!refreshToken.isNullOrBlank()) {
@@ -318,7 +318,7 @@ class CodexOAuthManager(
                             secure?.putSecret(SecurePrefs.KEY_CODEX_ACCOUNT_ID, accId)
                         }
                         clearPersistedSession()
-                        return@withContext OAuthExchangeResult(true, "Codex OAuth 로그인이 완료되었습니다!")
+                        return@withContext OAuthExchangeResult(true, "GPT 연결됨")
                     }
                 } catch (e: IOException) {
                     lastIoError = e
@@ -327,12 +327,12 @@ class CodexOAuthManager(
                         delay(600L)
                     }
                 } catch (e: Exception) {
-                    return@withContext OAuthExchangeResult(false, "토큰 교환 오류: ${e.message}")
+                    return@withContext OAuthExchangeResult(false, "TOKEN ERROR · ${e.message}")
                 }
             }
             OAuthExchangeResult(
                 false,
-                "토큰 교환 네트워크 오류: ${lastIoError?.message ?: "연결 실패"}"
+                "TOKEN NETWORK ERROR · ${lastIoError?.message ?: "OFFLINE"}"
             )
         }
 
@@ -381,8 +381,8 @@ class CodexOAuthManager(
     }
 
     private fun buildResultHtml(success: Boolean, message: String, redirectUrl: String?): String {
-        val color = if (success) "#10B981" else "#EF4444"
-        val icon = if (success) "✓" else "!"
+        val mark = if (success) "●" else "● FAIL"
+        val markColor = if (success) "#F2F2F2" else "#FF3B42"
         val metaRedirect = if (redirectUrl != null) {
             """<meta http-equiv="refresh" content="0;url=$redirectUrl" />"""
         } else {
@@ -394,7 +394,7 @@ class CodexOAuthManager(
             ""
         }
         val actionButton = if (redirectUrl != null) {
-            """<a class="btn" href="$redirectUrl">QuotaPulse로 돌아가기</a>"""
+            """<a class="btn" href="$redirectUrl">QUOTAPULSE →</a>"""
         } else {
             ""
         }
@@ -407,18 +407,18 @@ class CodexOAuthManager(
               $metaRedirect
               <title>QuotaPulse</title>
               <style>
-                body{margin:0;background:#0B0F17;color:#F8FAFC;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box}
-                .card{background:#141B27;border:1px solid #263348;border-radius:20px;padding:28px;max-width:360px;text-align:center}
-                .badge{width:56px;height:56px;border-radius:50%;background:${color}22;color:$color;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:bold;margin:0 auto 16px}
-                h2{margin:0 0 8px;font-size:18px}
-                p{margin:0;color:#94A3B8;font-size:14px;line-height:1.5}
-                .btn{display:inline-block;margin-top:20px;padding:12px 22px;border-radius:999px;background:#F8FAFC;color:#0B0F17;text-decoration:none;font-weight:bold;font-size:14px}
+                body{margin:0;background:#000;color:#F2F2F2;font-family:ui-monospace,Menlo,monospace;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box;letter-spacing:1px}
+                .box{max-width:360px;width:100%}
+                .h{font-weight:bold;font-size:12px;letter-spacing:2px;margin:0 0 28px}
+                .mark{color:$markColor;font-size:13px;font-weight:bold;margin:0 0 10px}
+                p{margin:0;color:#9A9A9A;font-size:12px;line-height:1.6}
+                .btn{display:block;margin-top:28px;padding:14px 0;border-radius:999px;background:#EDEDED;color:#111;text-align:center;text-decoration:none;font-weight:bold;font-size:12px}
               </style>
             </head>
             <body>
-              <div class="card">
-                <div class="badge">$icon</div>
-                <h2>QuotaPulse</h2>
+              <div class="box">
+                <div class="h">QUOTAPULSE</div>
+                <div class="mark">$mark</div>
                 <p>$message</p>
                 $actionButton
               </div>
@@ -474,7 +474,7 @@ class CodexOAuthManager(
                 lower.contains("cf-browser-verification") ||
                 lower.contains("cloudflare")
             if (isCloudflare) {
-                return "토큰 교환 차단됨 (HTTP $code · Cloudflare) — WEB LOGIN 사용"
+                return "TOKEN BLOCKED · HTTP $code · Cloudflare → WEB LOGIN"
             }
 
             val parsedDetail = try {
@@ -496,9 +496,9 @@ class CodexOAuthManager(
             }?.trim()?.take(80)
 
             return if (!parsedDetail.isNullOrBlank()) {
-                "토큰 교환 실패 (HTTP $code: $parsedDetail)"
+                "TOKEN FAIL · HTTP $code · $parsedDetail"
             } else {
-                "토큰 교환 실패 (HTTP $code)"
+                "TOKEN FAIL · HTTP $code"
             }
         }
     }

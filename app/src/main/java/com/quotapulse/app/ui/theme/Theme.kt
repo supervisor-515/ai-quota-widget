@@ -4,7 +4,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -33,29 +32,6 @@ val MonoFont = FontFamily(
     Font(R.font.space_mono_bold, FontWeight.Bold)
 )
 
-// ── Legacy aliases (screens not yet rewritten keep compiling, now in B tones) ─
-val DarkBg = Ink
-val CardSurface = InkRaised
-val CardSurfaceAlt = Color(0xFF181818)
-val BorderSubtle = InkLine
-val TrackColor = InkTrack
-val TextPrimary = Fg
-val TextSecondary = Color(0xFFC4C4C4)
-val TextMuted = FgMuted
-val CodexColor = Paper
-val ClaudeColor = Paper
-val GeminiColor = Paper
-val IndigoColor = Paper
-val WarnColor = Alert
-val DangerColor = Alert
-
-fun statusColorFor(usedPercent: Double, brandColor: Color): Color =
-    if (usedPercent >= 80.0) Alert else brandColor
-
-fun deepPartnerFor(color: Color): Color = color
-fun brandGradient(color: Color): Brush = Brush.linearGradient(listOf(color, color))
-fun cardGlow(color: Color): Brush = Brush.verticalGradient(listOf(InkRaised, InkRaised))
-
 private val DarkScheme = darkColorScheme(
     primary = Paper,
     onPrimary = PaperText,
@@ -66,7 +42,7 @@ private val DarkScheme = darkColorScheme(
     surface = InkRaised,
     onSurface = Fg,
     surfaceVariant = Color(0xFF181818),
-    onSurfaceVariant = TextSecondary,
+    onSurfaceVariant = Color(0xFFC4C4C4),
     surfaceContainer = InkRaised,
     outline = InkLine,
     error = Alert

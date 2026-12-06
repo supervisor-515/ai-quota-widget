@@ -5,6 +5,7 @@ import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderStatus
 import com.quotapulse.app.data.model.QuotaAnalytics
+import com.quotapulse.app.data.model.QuotaHistoryPoint
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.WindowKind
 import java.util.Calendar
@@ -12,7 +13,9 @@ import java.util.Calendar
 enum class AlertType {
     RESET_COMPLETED,
     THRESHOLD_REACHED,
-    CRITICAL_THRESHOLD_REACHED
+    CRITICAL_THRESHOLD_REACHED,
+    /** Usage-time forecast: at the current pace the window runs out within settings.etaAlertMinutes of use. */
+    ETA_DEPLETION
 }
 
 data class QuotaAlertEvent(
@@ -23,7 +26,8 @@ data class QuotaAlertEvent(
     val usedPercent: Double,
     val kind: WindowKind = WindowKind.OTHER,
     val group: String? = null,
-    val resetsAtEpochMs: Long? = null
+    val resetsAtEpochMs: Long? = null,
+    val etaMs: Long? = null
 )
 
 data class AlertEvaluationResult(
@@ -36,6 +40,7 @@ data class AlertEvaluationResult(
  * - Fires RESET_COMPLETED once when usage drops from >=20% down to <=5% (or resetsAt advances while dropping >=15%).
  * - Fires THRESHOLD_REACHED once when usage crosses >= thresholdUsedPercent, re-arming below (threshold - 5%).
  * - Fires CRITICAL_THRESHOLD_REACHED once when usage crosses >= criticalThresholdUsedPercent, re-arming below (critical - 5%).
+ * - Fires ETA_DEPLETION once per cycle when the usage-time forecast drops to etaAlertMinutes or less.
  * - Respects per-provider toggles, 5h/7d window toggles, and quiet hours schedule.
  */
 object AlertEvaluator {
@@ -46,7 +51,8 @@ object AlertEvaluator {
         settings: AppSettings,
         currentHour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
         includeProjectedStale: Boolean = false,
-        nowEpochMs: Long = System.currentTimeMillis()
+        nowEpochMs: Long = System.currentTimeMillis(),
+        history: Map<String, List<QuotaHistoryPoint>> = emptyMap()
     ): AlertEvaluationResult {
         if (snapshot.isDemoData) {
             return AlertEvaluationResult(emptyList(), previousStates)
@@ -87,13 +93,15 @@ object AlertEvaluator {
                         lastUsedPercent = currentUsed,
                         thresholdFired = currentUsed >= threshold,
                         criticalFired = currentUsed >= critical,
-                        lastResetsAtEpochMs = window.resetsAtEpochMs
+                        lastResetsAtEpochMs = window.resetsAtEpochMs,
+                        etaFired = false
                     )
                     continue
                 }
 
                 var thresholdFired = prev.thresholdFired
                 var criticalFired = prev.criticalFired
+                var etaFired = prev.etaFired
                 val canEmit = providerEnabled && windowEnabled && !inQuietHours
 
                 val fullLabel = if (window.group != null && !window.label.contains(window.group, ignoreCase = true)) {
@@ -112,6 +120,7 @@ object AlertEvaluator {
                 if (droppedToFresh || resetTimestampAdvanced) {
                     thresholdFired = false
                     criticalFired = false
+                    etaFired = false
                     if (canEmit && settings.notifyOnReset) {
                         events.add(
                             QuotaAlertEvent(
@@ -175,11 +184,38 @@ object AlertEvaluator {
                     thresholdFired = false
                 }
 
+                // 4) Usage-time forecast: fire once per cycle when the window would run out within N minutes of use
+                val eta = QuotaAnalytics.windowUsageEtaMs(
+                    window, history[QuotaAnalytics.historyKey(providerId, window.id)].orEmpty(), nowEpochMs
+                )
+                val etaLimitMs = settings.etaAlertMinutes.coerceIn(10, 180) * 60_000L
+                if (eta != null && eta <= etaLimitMs && !etaFired && currentUsed < 99.5) {
+                    etaFired = true
+                    if (canEmit && settings.notifyOnEta) {
+                        events.add(
+                            QuotaAlertEvent(
+                                key = "$stateKey:eta",
+                                provider = providerId,
+                                windowLabel = fullLabel,
+                                type = AlertType.ETA_DEPLETION,
+                                usedPercent = currentUsed,
+                                kind = window.kind,
+                                group = window.group,
+                                resetsAtEpochMs = window.resetsAtEpochMs,
+                                etaMs = eta
+                            )
+                        )
+                    }
+                } else if (eta == null || eta > etaLimitMs * 2) {
+                    etaFired = false
+                }
+
                 nextStates[stateKey] = AlertWindowState(
                     lastUsedPercent = currentUsed,
                     thresholdFired = thresholdFired,
                     criticalFired = criticalFired,
-                    lastResetsAtEpochMs = window.resetsAtEpochMs
+                    lastResetsAtEpochMs = window.resetsAtEpochMs,
+                    etaFired = etaFired
                 )
             }
         }

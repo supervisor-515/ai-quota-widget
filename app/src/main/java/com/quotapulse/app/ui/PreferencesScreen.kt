@@ -78,6 +78,8 @@ fun PreferencesScreen(
     onNotifyThresholdChange: (Boolean) -> Unit,
     onThresholdPercentChange: (Int) -> Unit,
     onNotifyCriticalChange: (Boolean) -> Unit,
+    onNotifyEtaChange: (Boolean) -> Unit,
+    onEtaAlertMinutesChange: (Int) -> Unit,
     onCriticalThresholdPercentChange: (Int) -> Unit,
     onToggleNotifyProvider: (ProviderId) -> Unit,
     onNotifyFiveHourChange: (Boolean) -> Unit,
@@ -267,6 +269,22 @@ fun PreferencesScreen(
                     color = Alert,
                     onDone = { onCriticalThresholdPercentChange(100 - it) }
                 )
+            }
+            // Usage-time forecast: alert when the service would run out within N minutes of continued use.
+            SettingRow(stringResource(R.string.settings_eta_alert), divider = !settings.notifyOnEta) {
+                DotSwitch(settings.notifyOnEta, onNotifyEtaChange, stringResource(R.string.settings_eta_alert))
+            }
+            if (settings.notifyOnEta) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Segmented(
+                        listOf(15, 30, 60, 120).map { it to stringResource(R.string.settings_eta_minutes, it) },
+                        settings.etaAlertMinutes
+                    ) { onEtaAlertMinutesChange(it) }
+                }
+                HorizontalDivider(color = InkLine)
             }
             SettingRow(stringResource(R.string.settings_alert_services)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

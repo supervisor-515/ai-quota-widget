@@ -24,7 +24,8 @@ import com.quotapulse.app.ui.components.QuotaEntry
 import com.quotapulse.app.ui.components.fillFraction
 import com.quotapulse.app.ui.components.isLow
 import com.quotapulse.app.ui.components.shown
-import com.quotapulse.app.ui.components.usageEtaMs
+import com.quotapulse.app.ui.components.staleSinceMs
+import com.quotapulse.app.ui.components.usageEta
 
 /** Shared binding helpers for the B-style RemoteViews widgets. */
 object WidgetBinder {
@@ -62,7 +63,7 @@ object WidgetBinder {
         else -> p.text
     }
 
-    /** "ETA 1H20 · ↻ 2H14 · WK 81 ↻3D04" (ETA first, in the alert color, so it survives ellipsizing). */
+    /** "1H20 쓰면 5H 소진 · ↻ 2H14 · WK 81 ↻3D04" (forecast or stale age first, in the alert color, so it survives ellipsizing). */
     fun meta(
         context: Context,
         entry: QuotaEntry,
@@ -75,7 +76,13 @@ object WidgetBinder {
             entry.w5h?.let { TimeFormatter.formatWindowReset(it, nowMs) }?.takeIf { it.isNotBlank() },
             entry.w7d?.let { TimeFormatter.formatWeekly(it.shown(settings), it, nowMs) }
         ).joinToString(" · ")
-        val eta = entry.usageEtaMs(history, nowMs)?.let { TimeFormatter.formatUsageEta(it) } ?: return rest
+        val stale = entry.staleSinceMs(settings, nowMs)
+        val eta = if (stale != null) {
+            // Old data: show its age instead of a forecast.
+            "● ${TimeFormatter.formatAgo(stale, nowMs)}"
+        } else {
+            entry.usageEta(history, nowMs)?.let { TimeFormatter.formatUsageEta(it) } ?: return rest
+        }
         val out = SpannableStringBuilder(eta)
         if (etaColor != null) out.setSpan(ForegroundColorSpan(etaColor), 0, eta.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         out.setSpan(StyleSpan(Typeface.BOLD), 0, eta.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

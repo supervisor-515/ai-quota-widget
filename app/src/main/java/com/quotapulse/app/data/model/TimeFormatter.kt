@@ -28,27 +28,6 @@ object TimeFormatter {
         }
     }
 
-    fun formatCountdown(
-        resetsAtEpochMs: Long?,
-        fallbackText: String? = null,
-        nowEpochMs: Long = System.currentTimeMillis()
-    ): String {
-        if (resetsAtEpochMs == null) {
-            return fallbackText?.takeIf { it.isNotBlank() } ?: ""
-        }
-        val diffMs = resetsAtEpochMs - nowEpochMs
-        if (diffMs <= 60_000L) return "곧 리셋"
-        val totalMinutes = max(1L, diffMs / 60_000L)
-        val days = totalMinutes / (60L * 24L)
-        val hours = (totalMinutes % (60L * 24L)) / 60L
-        val minutes = totalMinutes % 60L
-        return when {
-            days > 0L -> "${days}d ${hours}h"
-            hours > 0L -> "${hours}h ${minutes}m"
-            else -> "${minutes}m"
-        }
-    }
-
     fun formatClockTime(epochMs: Long): String {
         if (epochMs <= 0L) return "--:--"
         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -96,8 +75,15 @@ object TimeFormatter {
         }
     }
 
-    /** Usage-time depletion forecast label: "ETA 1H20". */
-    fun formatUsageEta(ms: Long): String = "ETA ${formatDurationShort(ms)}"
+    /**
+     * Usage-time depletion forecast: "1H20 쓰면 5H 소진" = at the current pace, 1h20 more of active use
+     * empties the 5-hour window (idle time does not count).
+     */
+    fun formatUsageEta(eta: UsageEta): String =
+        "${formatDurationShort(eta.ms)} 쓰면 ${if (eta.kind == WindowKind.WEEKLY) "WK" else "5H"} 소진"
+
+    /** Tight slots (2×1 mini widget): "1H20 소진". */
+    fun formatUsageEtaShort(ms: Long): String = "${formatDurationShort(ms)} 소진"
 
     /** Elapsed time since last sync: "12M AGO" / "3H AGO". */
     fun formatAgo(epochMs: Long, nowEpochMs: Long = System.currentTimeMillis()): String {
@@ -112,9 +98,4 @@ object TimeFormatter {
         return String.format(Locale.US, "%d:%02d", totalMin / 60L, totalMin % 60L)
     }
 
-    fun formatResetAbsolute(epochMs: Long?): String {
-        if (epochMs == null || epochMs <= 0L) return ""
-        val fmt = SimpleDateFormat("M/d HH:mm", Locale.getDefault())
-        return fmt.format(Date(epochMs))
-    }
 }

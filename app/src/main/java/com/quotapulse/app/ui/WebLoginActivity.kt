@@ -25,57 +25,43 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.quotapulse.app.QuotaPulseApp
+import com.quotapulse.app.R
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderQuota
 import com.quotapulse.app.data.model.WindowKind
 import com.quotapulse.app.data.network.AntigravityWebScraper
 import com.quotapulse.app.data.parser.QuotaParsers
 import com.quotapulse.app.data.storage.SecurePrefs
-import com.quotapulse.app.ui.theme.CardSurface
-import com.quotapulse.app.ui.theme.ClaudeColor
-import com.quotapulse.app.ui.theme.CodexColor
-import com.quotapulse.app.ui.theme.DarkBg
-import com.quotapulse.app.ui.theme.GeminiColor
+import com.quotapulse.app.ui.components.DotBar
+import com.quotapulse.app.ui.components.Mono
+import com.quotapulse.app.ui.components.PillButton
+import com.quotapulse.app.ui.components.RefreshGlyph
+import com.quotapulse.app.ui.theme.Alert
+import com.quotapulse.app.ui.theme.Fg
+import com.quotapulse.app.ui.theme.FgMuted
+import com.quotapulse.app.ui.theme.Ink
 import com.quotapulse.app.ui.theme.QuotaPulseTheme
-import com.quotapulse.app.ui.theme.TextMuted
-import com.quotapulse.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
 class WebLoginActivity : ComponentActivity() {
@@ -85,7 +71,7 @@ class WebLoginActivity : ComponentActivity() {
     private var sessionDetected by mutableStateOf(false)
     private var capturedAccessToken by mutableStateOf<String?>(null)
     private var capturedAgyQuota by mutableStateOf<ProviderQuota?>(null)
-    private var statusHint by mutableStateOf("로그인 후 상단의 '연동 완료'를 눌러주세요")
+    private var statusHint by mutableStateOf("")
     private var currentUrl by mutableStateOf("")
     private var firstFrameCommitted by mutableStateOf(false)
     private var pageError by mutableStateOf<String?>(null)
@@ -94,7 +80,6 @@ class WebLoginActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var agyPoller: Runnable? = null
 
-    @OptIn(ExperimentalMaterial3Api::class)
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -122,18 +107,13 @@ class WebLoginActivity : ComponentActivity() {
         }
         currentUrl = startUrl
 
-        val accent = when (targetProvider) {
-            ProviderId.CLAUDE -> ClaudeColor
-            ProviderId.ANTIGRAVITY -> GeminiColor
-            ProviderId.CODEX -> CodexColor
-        }
-        if (targetProvider == ProviderId.ANTIGRAVITY) {
-            statusHint = if (hasGoogleCookies) {
-                "Settings → Models 화면이 보이면 한도가 자동 감지됩니다"
-            } else {
-                "Google 로그인 후 Settings → Models 화면이 보이면 자동 감지됩니다"
+        statusHint = getString(
+            when {
+                targetProvider != ProviderId.ANTIGRAVITY -> R.string.web_login_hint
+                hasGoogleCookies -> R.string.web_login_hint_agy
+                else -> R.string.web_login_hint_agy_google
             }
-        }
+        )
 
         setContent {
             QuotaPulseTheme {
@@ -146,101 +126,47 @@ class WebLoginActivity : ComponentActivity() {
                     }
                 }
 
-                Scaffold(
-                    containerColor = DarkBg,
-                    topBar = {
-                        Column {
-                            TopAppBar(
-                                colors = TopAppBarDefaults.topAppBarColors(containerColor = CardSurface),
-                                navigationIcon = {
-                                    IconButton(onClick = { finish() }) {
-                                        Icon(
-                                            Icons.AutoMirrored.Filled.ArrowBack,
-                                            contentDescription = "닫기",
-                                            tint = Color.White
-                                        )
-                                    }
-                                },
-                                title = {
-                                    Column {
-                                        Text(
-                                            text = "${targetProvider.displayName} 웹 로그인",
-                                            color = Color.White,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = statusHint,
-                                            color = if (sessionDetected) CodexColor else TextMuted,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                },
-                                actions = {
-                                    IconButton(
-                                        onClick = {
-                                            pageError = null
-                                            firstFrameCommitted = false
-                                            val wv = webViewRef
-                                            if (wv != null) {
-                                                if (wv.url.isNullOrBlank()) {
-                                                    wv.loadUrl(startUrl)
-                                                } else {
-                                                    wv.reload()
-                                                }
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Refresh,
-                                            contentDescription = "새로고침",
-                                            tint = TextSecondary
-                                        )
-                                    }
-                                    Button(
-                                        onClick = { captureAndFinish() },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (sessionDetected) accent else Color(0xFF334155)
-                                        ),
-                                        modifier = Modifier.padding(end = 8.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Check,
-                                            contentDescription = null,
-                                            tint = Color.White
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("연동 완료", color = Color.White, fontSize = 12.sp)
-                                    }
-                                }
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(3.dp)
-                                    .background(CardSurface)
-                            ) {
-                                if (loadProgress in 1..99) {
-                                    LinearProgressIndicator(
-                                        progress = { loadProgress / 100f },
-                                        modifier = Modifier.fillMaxSize(),
-                                        color = accent,
-                                        trackColor = CardSurface
-                                    )
-                                }
-                            }
+                Column(modifier = Modifier.fillMaxSize().background(Ink).systemBarsPadding()) {
+                    // Header: ← GPT LOGIN ·········· ↻  DONE
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { finish() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = getString(R.string.standby_menu_close), tint = Fg)
+                        }
+                        Mono(
+                            text = getString(R.string.web_login_header, serviceLabel(targetProvider)),
+                            bold = true,
+                            spacing = 2.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { reloadPage(startUrl) }) {
+                            RefreshGlyph(spinning = loadProgress in 1..99, tint = FgMuted, contentDescription = getString(R.string.home_refresh_a11y))
+                        }
+                        PillButton(
+                            text = getString(R.string.web_login_done),
+                            onClick = { captureAndFinish() },
+                            primary = sessionDetected,
+                            height = 36.dp
+                        )
+                    }
+                    Mono(
+                        text = statusHint,
+                        color = if (sessionDetected) Fg else FgMuted,
+                        bold = sessionDetected,
+                        size = 10.sp,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                    )
+                    // Load progress as a dot row, like every bar in the app.
+                    Box(modifier = Modifier.fillMaxWidth().height(10.dp).padding(horizontal = 20.dp)) {
+                        if (loadProgress in 1..99) {
+                            DotBar(progress = loadProgress / 100f, pitch = 6.dp)
                         }
                     }
-                ) { padding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(padding)
-                    ) {
+                    Spacer(Modifier.height(6.dp))
+
+                    Box(modifier = Modifier.fillMaxSize()) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
                             factory = { ctx ->
@@ -369,7 +295,7 @@ class WebLoginActivity : ComponentActivity() {
                                             super.onReceivedError(view, request, error)
                                             if (request?.isForMainFrame == true) {
                                                 firstFrameCommitted = true
-                                                pageError = "페이지 로드 실패 (${error?.errorCode ?: -1}): ${error?.description ?: "네트워크 오류"}"
+                                                pageError = "ERR ${error?.errorCode ?: -1} · ${error?.description ?: "OFFLINE"}"
                                             }
                                         }
 
@@ -382,7 +308,7 @@ class WebLoginActivity : ComponentActivity() {
                                             val code = errorResponse?.statusCode ?: 0
                                             if (request?.isForMainFrame == true && code >= 400) {
                                                 firstFrameCommitted = true
-                                                pageError = "HTTP $code 오류가 발생했습니다. 다시 시도하거나 Google 로그인 화면으로 이동해 주세요."
+                                                pageError = "HTTP $code"
                                             }
                                         }
 
@@ -391,7 +317,7 @@ class WebLoginActivity : ComponentActivity() {
                                             detail: RenderProcessGoneDetail?
                                         ): Boolean {
                                             firstFrameCommitted = true
-                                            pageError = "웹 뷰 렌더러가 중단되었습니다. 아래 '다시 시도'를 눌러주세요."
+                                            pageError = "WEBVIEW CRASHED"
                                             return true
                                         }
                                     }
@@ -400,38 +326,20 @@ class WebLoginActivity : ComponentActivity() {
                             }
                         )
 
+
                         if (!firstFrameCommitted && pageError == null) {
                             Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(DarkBg.copy(alpha = 0.92f)),
-                                contentAlignment = Alignment.Center
+                                modifier = Modifier.fillMaxSize().background(Ink),
+                                contentAlignment = Alignment.CenterStart
                             ) {
                                 Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.padding(24.dp)
+                                    modifier = Modifier.padding(horizontal = 28.dp)
                                 ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(32.dp),
-                                        color = accent,
-                                        strokeWidth = 3.dp
-                                    )
-                                    Text(
-                                        text = "${targetProvider.displayName} 로그인 페이지 불러오는 중...",
-                                        color = Color.White,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    Mono(getString(R.string.web_login_loading), bold = true, size = 12.sp)
+                                    DotBar(progress = loadProgress / 100f, pitch = 7.dp)
                                     if (currentUrl.isNotBlank()) {
-                                        Text(
-                                            text = currentUrl,
-                                            color = TextMuted,
-                                            fontSize = 11.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
-                                        )
+                                        Mono(currentUrl, color = FgMuted, size = 10.sp, spacing = 0.sp)
                                     }
                                 }
                             }
@@ -439,48 +347,30 @@ class WebLoginActivity : ComponentActivity() {
 
                         pageError?.let { errText ->
                             Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(DarkBg),
-                                contentAlignment = Alignment.Center
+                                modifier = Modifier.fillMaxSize().background(Ink),
+                                contentAlignment = Alignment.CenterStart
                             ) {
                                 Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.padding(24.dp)
+                                    modifier = Modifier.padding(horizontal = 28.dp)
                                 ) {
-                                    Text(
-                                        text = "로그인 페이지를 표시할 수 없습니다",
-                                        color = Color.White,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
+                                    Mono(getString(R.string.web_login_failed), bold = true, color = Alert, size = 13.sp)
+                                    Mono(errText, color = FgMuted, size = 11.sp, spacing = 0.sp)
+                                    Spacer(Modifier.height(8.dp))
+                                    PillButton(
+                                        text = getString(R.string.web_login_retry),
+                                        onClick = { reloadPage(startUrl, forceStart = true) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        height = 44.dp
                                     )
-                                    Text(
-                                        text = errText,
-                                        color = TextSecondary,
-                                        fontSize = 12.sp,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Button(
-                                        onClick = {
-                                            pageError = null
-                                            firstFrameCommitted = false
-                                            webViewRef?.loadUrl(startUrl)
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = accent)
-                                    ) {
-                                        Text("다시 시도", color = Color(0xFF04131E), fontWeight = FontWeight.Bold)
-                                    }
                                     if (targetProvider == ProviderId.ANTIGRAVITY) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                pageError = null
-                                                firstFrameCommitted = false
-                                                webViewRef?.loadUrl(AntigravityWebScraper.LOGIN_URL)
-                                            }
-                                        ) {
-                                            Text("Google 로그인 페이지 열기", color = Color.White)
-                                        }
+                                        PillButton(
+                                            text = getString(R.string.web_login_google),
+                                            onClick = { reloadPage(AntigravityWebScraper.LOGIN_URL, forceStart = true) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            primary = false,
+                                            height = 44.dp
+                                        )
                                     }
                                 }
                             }
@@ -531,10 +421,8 @@ class WebLoginActivity : ComponentActivity() {
                                 val g7w = best.windowFor(WindowKind.WEEKLY, "Gemini")
                                 val g5 = g5w?.remainingPercent?.roundToInt()
                                 val g7 = g7w?.remainingPercent?.roundToInt()
-                                val resetHint = g5w?.resetsAtEpochMs?.let {
-                                    " · ↻ ${com.quotapulse.app.data.model.TimeFormatter.formatCountdown(it)}"
-                                }.orEmpty()
-                                statusHint = "AGY 한도 감지됨 ✓ (Gemini 5h ${g5 ?: "--"}% / 7d ${g7 ?: "--"}%$resetHint) — '연동 완료'를 누르세요"
+                                val reset = g5w?.let { com.quotapulse.app.data.model.TimeFormatter.formatWindowReset(it) }.orEmpty()
+                                statusHint = getString(R.string.web_login_detected_agy, g5?.toString() ?: "--", g7?.toString() ?: "--", reset).trim()
                             }
                         }
                     }
@@ -553,7 +441,7 @@ class WebLoginActivity : ComponentActivity() {
                 val cookies = cm.getCookie("https://chatgpt.com").orEmpty()
                 if (cookies.contains("next-auth.session-token")) {
                     sessionDetected = true
-                    statusHint = "ChatGPT 로그인 세션 감지됨 ✓ '연동 완료'를 누르세요"
+                    statusHint = getString(R.string.web_login_detected)
                 }
                 if (currentUrl != null && currentUrl.startsWith("https://chatgpt.com") && capturedAccessToken == null) {
                     view?.evaluateJavascript(
@@ -572,7 +460,7 @@ class WebLoginActivity : ComponentActivity() {
                         if (cleaned.length > 20 && cleaned != "null") {
                             capturedAccessToken = cleaned
                             sessionDetected = true
-                            statusHint = "ChatGPT 토큰 감지됨 ✓ '연동 완료'를 누르세요"
+                            statusHint = getString(R.string.web_login_detected)
                         }
                     }
                 }
@@ -581,7 +469,7 @@ class WebLoginActivity : ComponentActivity() {
                 val cookies = cm.getCookie("https://claude.ai").orEmpty()
                 if (cookies.contains("sessionKey=")) {
                     sessionDetected = true
-                    statusHint = "Claude 로그인 세션 감지됨 ✓ '연동 완료'를 누르세요"
+                    statusHint = getString(R.string.web_login_detected)
                 }
             }
             ProviderId.ANTIGRAVITY -> {
@@ -590,7 +478,7 @@ class WebLoginActivity : ComponentActivity() {
                     (cookies.contains("SID=") || cookies.contains("__Secure-1PSID="))
                 ) {
                     if (capturedAgyQuota == null) {
-                        statusHint = "로그인됨 ✓ Settings → Models 화면을 열면 한도가 자동 감지됩니다"
+                        statusHint = getString(R.string.web_login_hint_agy_signed_in)
                     }
                 }
             }
@@ -650,6 +538,19 @@ class WebLoginActivity : ComponentActivity() {
             }
         }
         finish()
+    }
+
+    private fun reloadPage(url: String, forceStart: Boolean = false) {
+        pageError = null
+        firstFrameCommitted = false
+        val wv = webViewRef ?: return
+        if (forceStart || wv.url.isNullOrBlank()) wv.loadUrl(url) else wv.reload()
+    }
+
+    private fun serviceLabel(provider: ProviderId): String = when (provider) {
+        ProviderId.CODEX -> "GPT"
+        ProviderId.CLAUDE -> "CLAUDE"
+        ProviderId.ANTIGRAVITY -> "AGY"
     }
 
     private fun decodeJsString(raw: String?): String {

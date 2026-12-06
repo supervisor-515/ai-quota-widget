@@ -15,6 +15,7 @@ import com.quotapulse.app.MainActivity
 import com.quotapulse.app.R
 import com.quotapulse.app.data.model.WindowKind
 import com.quotapulse.app.data.model.TimeFormatter
+import com.quotapulse.app.data.model.UsageEta
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.QuotaSnapshot
@@ -70,7 +71,8 @@ class QuotaNotificationManager(
             snapshot = snapshot,
             previousStates = prevStates,
             settings = settings,
-            includeProjectedStale = includeProjectedStale
+            includeProjectedStale = includeProjectedStale,
+            history = store.loadHistory()
         )
         store.saveAlertStates(result.updatedStates)
 
@@ -139,6 +141,12 @@ class QuotaNotificationManager(
                 channelId = CHANNEL_THRESHOLD
                 title = context.getString(R.string.notif_critical_title)
                 body = context.getString(R.string.notif_low_body, service, window, rem, reset).trimEnd(' ', '/')
+            }
+            AlertType.ETA_DEPLETION -> {
+                channelId = CHANNEL_THRESHOLD
+                title = context.getString(R.string.notif_eta_title)
+                val eta = TimeFormatter.formatUsageEta(UsageEta(event.etaMs ?: 0L, event.kind))
+                body = listOf("$service · $eta", reset).filter { it.isNotBlank() }.joinToString(" · ")
             }
         }
 

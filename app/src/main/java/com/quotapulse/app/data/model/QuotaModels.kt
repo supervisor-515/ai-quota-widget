@@ -29,16 +29,16 @@ enum class ProviderStatus {
 }
 
 @Serializable
-enum class DisplayMetricMode(val label: String) {
-    REMAINING("남은 한도 (%)"),
-    USED("사용량 (%)")
+enum class DisplayMetricMode {
+    REMAINING,
+    USED
 }
 
 @Serializable
-enum class WidgetTheme(val label: String) {
-    DARK("다크"),
-    LIGHT("라이트"),
-    SYSTEM("시스템 자동")
+enum class WidgetTheme {
+    DARK,
+    LIGHT,
+    SYSTEM
 }
 
 @Serializable
@@ -90,7 +90,7 @@ data class QuotaWindow(
     fun withAutoResetApplied(nowEpochMs: Long = System.currentTimeMillis()): QuotaWindow {
         val resetAt = resetsAtEpochMs ?: return this
         return if (nowEpochMs >= resetAt && clampedUsedPercent > 0.0) {
-            copy(usedPercent = 0.0, resetText = "초기화됨")
+            copy(usedPercent = 0.0, resetText = null)
         } else {
             this
         }
@@ -165,6 +165,8 @@ data class AppSettings(
     val notifyOnCritical: Boolean = true,
     val criticalThresholdUsedPercent: Int = 95,
     val notifyProviders: Set<ProviderId> = setOf(ProviderId.CODEX, ProviderId.CLAUDE, ProviderId.ANTIGRAVITY),
+    val notifyOnEta: Boolean = true,
+    val etaAlertMinutes: Int = 30,
     val notifyFiveHour: Boolean = true,
     val notifyWeekly: Boolean = true,
     val quietHoursEnabled: Boolean = false,
@@ -197,5 +199,6 @@ data class AlertWindowState(
     val lastUsedPercent: Double = 0.0,
     val thresholdFired: Boolean = false,
     val criticalFired: Boolean = false,
-    val lastResetsAtEpochMs: Long? = null
+    val lastResetsAtEpochMs: Long? = null,
+    val etaFired: Boolean = false
 )

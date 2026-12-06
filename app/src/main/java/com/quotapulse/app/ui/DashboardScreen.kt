@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -58,7 +57,11 @@ import com.quotapulse.app.ui.components.isLow
 import com.quotapulse.app.ui.components.numberColor
 import com.quotapulse.app.ui.components.quotaEntries
 import com.quotapulse.app.ui.components.shown
-import com.quotapulse.app.ui.components.usageEtaMs
+import com.quotapulse.app.ui.components.usageEta
+import com.quotapulse.app.ui.components.staleSinceMs
+import com.quotapulse.app.ui.components.RefreshGlyph
+import com.quotapulse.app.ui.components.syncLabel
+import com.quotapulse.app.data.network.RefreshStatus
 import com.quotapulse.app.ui.theme.Alert
 import com.quotapulse.app.ui.theme.Fg
 import com.quotapulse.app.ui.theme.FgDim
@@ -76,7 +79,7 @@ fun DashboardScreen(
     settings: AppSettings,
     history: Map<String, List<QuotaHistoryPoint>>,
     viveEndsAtMs: Long,
-    isRefreshing: Boolean,
+    refreshStatus: RefreshStatus,
     onRefresh: () -> Unit,
     onLoadDemo: () -> Unit,
     onNavigateConnections: () -> Unit,
@@ -96,7 +99,8 @@ fun DashboardScreen(
     val allUnconfigured = snapshot.providers.values.all {
         it.status == ProviderStatus.NOT_CONFIGURED && it.windows.isEmpty()
     }
-    val best = remember(snapshot, nowMs) { QuotaAnalytics.recommendBestProvider(snapshot, nowMs) }
+    val isRefreshing = refreshStatus.running
+    val best = remember(snapshot, history, nowMs) { QuotaAnalytics.recommendBestProvider(snapshot, history, nowMs) }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
@@ -110,16 +114,14 @@ fun DashboardScreen(
                 Mono(stringResource(R.string.sample_badge), color = FgMuted, size = 10.sp)
             }
             Spacer(Modifier.weight(1f))
+            val (sync, syncAlert) = syncLabel(refreshStatus.running, refreshStatus.finishedAtMs, refreshStatus.ok, snapshot.lastSyncedEpochMs)
+            Mono(sync, color = if (syncAlert) Alert else if (isRefreshing) Fg else FgMuted, size = 10.sp, bold = isRefreshing || syncAlert)
+            Spacer(Modifier.width(10.dp))
             IconButton(
                 onClick = onRefresh,
-                enabled = !isRefreshing,
-                modifier = Modifier.size(44.dp).border(1.dp, Color333, CircleShape)
+                modifier = Modifier.size(44.dp).border(1.dp, if (isRefreshing) Fg else Color333, CircleShape)
             ) {
-                if (isRefreshing) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Fg)
-                } else {
-                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.home_refresh_a11y), tint = Fg, modifier = Modifier.size(18.dp))
-                }
+                RefreshGlyph(spinning = isRefreshing, contentDescription = stringResource(R.string.home_refresh_a11y))
             }
         }
 
@@ -134,8 +136,13 @@ fun DashboardScreen(
                     Hero(entries, snapshot, settings, nowMs)
                     best?.let {
                         Spacer(Modifier.height(6.dp))
+                        val eta = it.eta
                         Mono(
-                            stringResource(R.string.home_best, it.bestLabel.uppercase(Locale.US), it.bestRemainingPercent),
+                            if (eta == null) {
+                                stringResource(R.string.home_best_safe, it.bestLabel.uppercase(Locale.US), it.bestRemainingPercent)
+                            } else {
+                                stringResource(R.string.home_best_eta, it.bestLabel.uppercase(Locale.US), TimeFormatter.formatUsageEta(eta))
+                            },
                             color = FgMuted,
                             size = 11.sp
                         )
@@ -150,6 +157,7 @@ fun DashboardScreen(
                             settings = settings,
                             history = history,
                             nowMs = nowMs,
+                            isRefreshing = isRefreshing,
                             expanded = expanded == entry.label,
                             onToggle = { expanded = if (expanded == entry.label) null else entry.label },
                             onLogin = onNavigateConnections
@@ -197,12 +205,7 @@ private fun Hero(entries: List<QuotaEntry>, snapshot: QuotaSnapshot, settings: A
             color = numberColor(w, settings)
         )
         val reset = w?.let { TimeFormatter.formatWindowReset(it, nowMs) }.orEmpty()
-        val sync = if (snapshot.lastSyncedEpochMs > 0L) {
-            stringResource(R.string.home_sync, TimeFormatter.formatClockTime(snapshot.lastSyncedEpochMs))
-        } else {
-            stringResource(R.string.state_none)
-        }
-        Mono(text = listOf(reset, sync).filter { it.isNotBlank() }.joinToString(" · "), color = FgMuted, size = 11.sp)
+        Mono(text = reset.ifBlank { " " }, color = FgMuted, size = 11.sp)
     }
 }
 
@@ -212,6 +215,7 @@ private fun EntryRow(
     settings: AppSettings,
     history: Map<String, List<QuotaHistoryPoint>>,
     nowMs: Long,
+    isRefreshing: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     onLogin: () -> Unit
@@ -222,6 +226,7 @@ private fun EntryRow(
     val hist5 = entry.w5h?.let { history[QuotaAnalytics.historyKey(q.provider, it.id)] }.orEmpty()
     val pace = entry.w5h?.let { QuotaAnalytics.evaluateWindowPace(it, hist5, nowMs) }
     val low = entry.w5h?.isLow(settings) == true
+    val staleSince = entry.staleSinceMs(settings, nowMs)
 
     Column(
         modifier = Modifier
@@ -231,11 +236,26 @@ private fun EntryRow(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
-            Mono(entry.label, bold = true, size = 12.sp, color = if (low) Alert else Fg, modifier = Modifier.weight(1f))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Mono(entry.label, bold = true, size = 12.sp, color = if (low) Alert else Fg)
+                // Stale: last refresh failed or data is old → show its age (and why) instead of looking current.
+                if (staleSince != null && !needsLogin) {
+                    val why = q.errorMessage?.takeIf { q.status == ProviderStatus.STALE && it.length <= 28 }
+                    Mono(
+                        listOfNotNull(if (isRefreshing) "↻ …" else TimeFormatter.formatAgo(staleSince, nowMs), why).joinToString(" · "),
+                        color = FgMuted,
+                        size = 9.sp
+                    )
+                }
+            }
             when {
                 needsLogin -> Mono(stringResource(R.string.state_login), color = Alert, size = 11.sp, bold = true)
                 none -> DotNumber(stringResource(R.string.state_none), 28.sp, color = Color333)
-                else -> DotNumber(entry.w5h?.shown(settings)?.toString() ?: stringResource(R.string.state_none), 28.sp, color = numberColor(entry.w5h, settings))
+                else -> DotNumber(
+                    entry.w5h?.shown(settings)?.toString() ?: stringResource(R.string.state_none),
+                    28.sp,
+                    color = if (staleSince != null && !low) FgMuted else numberColor(entry.w5h, settings)
+                )
             }
         }
         if (!none) {
@@ -246,7 +266,7 @@ private fun EntryRow(
             )
             Row {
                 val r5 = entry.w5h?.let { TimeFormatter.formatWindowReset(it, nowMs) }.orEmpty()
-                val eta = entry.usageEtaMs(history, nowMs)?.let { TimeFormatter.formatUsageEta(it) }
+                val eta = entry.usageEta(history, nowMs)?.let { TimeFormatter.formatUsageEta(it) }
                 Mono("${stringResource(R.string.unit_5h)} $r5".trim(), color = FgMuted, size = 10.sp)
                 if (eta != null) {
                     Spacer(Modifier.width(8.dp))

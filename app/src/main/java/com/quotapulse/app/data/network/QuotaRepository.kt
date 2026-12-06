@@ -13,11 +13,21 @@ import com.quotapulse.app.worker.ResetAlarmWorker
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+
+data class RefreshStatus(
+    val running: Boolean = false,
+    val finishedAtMs: Long = 0L,
+    val ok: Boolean = true
+)
 
 /** Phone-only quota repository (no PC bridge): Codex OAuth/web, Claude web/OAuth, Antigravity web. */
 class QuotaRepository(
@@ -35,6 +45,10 @@ class QuotaRepository(
     private val claudeDirectFetcher = ClaudeDirectFetcher(okHttpClient, store.secure)
     private val agyWebScraper = AntigravityWebScraper(context.applicationContext)
     val notificationManager = QuotaNotificationManager(context, store)
+
+    /** Global refresh state so every surface (app, standby, notification) can show feedback. */
+    private val _refreshStatus = MutableStateFlow(RefreshStatus())
+    val refreshStatus: StateFlow<RefreshStatus> = _refreshStatus.asStateFlow()
 
     private val refreshLock = Mutex()
     private var inFlightRefresh: CompletableDeferred<QuotaSnapshot>? = null
@@ -66,14 +80,22 @@ class QuotaRepository(
         if (existing != null) return existing.await()
 
         val deferred = owned!!
+        val startedAt = System.currentTimeMillis()
+        _refreshStatus.value = _refreshStatus.value.copy(running = true)
+        var ok = false
         return try {
             val result = performRefreshAll(minAgyWebIntervalMs)
+            ok = result.providers.values.none { it.status == ProviderStatus.ERROR || it.status == ProviderStatus.STALE }
             deferred.complete(result)
             result
         } catch (t: Throwable) {
             deferred.completeExceptionally(t)
             throw t
         } finally {
+            // Keep the spinner up long enough to be seen even when the fetch is instant.
+            val elapsed = System.currentTimeMillis() - startedAt
+            if (elapsed < MIN_VISIBLE_REFRESH_MS) delay(MIN_VISIBLE_REFRESH_MS - elapsed)
+            _refreshStatus.value = RefreshStatus(running = false, finishedAtMs = System.currentTimeMillis(), ok = ok)
             refreshLock.withLock {
                 if (inFlightRefresh === deferred) inFlightRefresh = null
             }
@@ -141,7 +163,7 @@ class QuotaRepository(
         return ProviderQuota(
             provider = provider,
             status = ProviderStatus.NOT_CONFIGURED,
-            errorMessage = "연동 탭에서 ${provider.displayName} 계정을 연결해 주세요"
+            errorMessage = "NOT CONNECTED"
         )
     }
 
@@ -170,7 +192,7 @@ class QuotaRepository(
         return ProviderQuota(
             provider = ProviderId.ANTIGRAVITY,
             status = ProviderStatus.NOT_CONFIGURED,
-            errorMessage = "연동 탭에서 Antigravity 계정을 연결해 주세요"
+            errorMessage = "NOT CONNECTED"
         )
     }
 
@@ -207,6 +229,10 @@ class QuotaRepository(
         WidgetUpdater.updateAllWidgets(context)
     }
 
+    companion object {
+        const val MIN_VISIBLE_REFRESH_MS = 700L
+    }
+
     /** Resets a single provider back to NOT_CONFIGURED immediately after the user disconnects it. */
     fun clearProviderState(providerId: ProviderId) {
         val prev = store.loadSnapshot()
@@ -214,7 +240,7 @@ class QuotaRepository(
         updatedProviders[providerId] = ProviderQuota(
             provider = providerId,
             status = ProviderStatus.NOT_CONFIGURED,
-            errorMessage = "연동 탭에서 계정을 연결해 주세요"
+            errorMessage = "NOT CONNECTED"
         )
         val next = prev.copy(providers = updatedProviders)
         store.saveSnapshot(next)

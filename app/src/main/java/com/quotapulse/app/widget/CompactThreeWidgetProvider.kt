@@ -11,7 +11,8 @@ import android.view.View
 import com.quotapulse.app.data.model.SingleWidgetTarget
 import com.quotapulse.app.data.model.TimeFormatter
 import com.quotapulse.app.data.model.WindowKind
-import com.quotapulse.app.ui.components.usageEtaMs
+import com.quotapulse.app.ui.components.staleSinceMs
+import com.quotapulse.app.ui.components.usageEta
 import com.quotapulse.app.ui.components.QuotaEntry
 import com.quotapulse.app.worker.QuotaRefreshWorker
 
@@ -73,11 +74,16 @@ class CompactThreeWidgetProvider : AppWidgetProvider() {
                 WidgetBinder.bindNumber(context, views, ids[1], if (login) null else entry.w5h, settings, p, 22f)
                 views.setOnClickPendingIntent(ids[1], refreshPi)
                 val reset = entry.w5h?.let { TimeFormatter.formatWindowReset(it, now).removePrefix("↻ ") }.orEmpty()
-                val eta = if (login) null else entry.usageEtaMs(history, now)
-                if (eta != null) {
+                val stale = if (login) null else entry.staleSinceMs(settings, now)
+                val eta = if (login || stale != null) null else entry.usageEta(history, now)?.ms
+                if (stale != null) {
+                    views.setViewVisibility(ids[3], View.VISIBLE)
+                    views.setTextViewText(ids[3], "● ${TimeFormatter.formatAgo(stale, now)}")
+                    views.setTextColor(ids[3], p.alert)
+                } else if (eta != null) {
                     // A forecast depletion outranks the reset countdown in this tiny slot.
                     views.setViewVisibility(ids[3], View.VISIBLE)
-                    views.setTextViewText(ids[3], TimeFormatter.formatUsageEta(eta))
+                    views.setTextViewText(ids[3], TimeFormatter.formatUsageEtaShort(eta))
                     views.setTextColor(ids[3], p.alert)
                 } else if (settings.compactThreeShowReset && reset.isNotBlank()) {
                     views.setViewVisibility(ids[3], View.VISIBLE)

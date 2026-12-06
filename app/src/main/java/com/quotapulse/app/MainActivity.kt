@@ -42,13 +42,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.service.ViveCodingService
+import com.quotapulse.app.ui.AnalyticsScreen
 import com.quotapulse.app.ui.ConnectionsScreen
 import com.quotapulse.app.ui.DashboardScreen
 import com.quotapulse.app.ui.MainViewModel
 import com.quotapulse.app.ui.PreferencesScreen
 import com.quotapulse.app.ui.WebLoginActivity
-import com.quotapulse.app.ui.theme.CardSurface
-import com.quotapulse.app.ui.theme.DarkBg
+import com.quotapulse.app.ui.theme.InkRaised
 import com.quotapulse.app.ui.theme.QuotaPulseTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
@@ -110,7 +110,8 @@ class MainActivity : ComponentActivity() {
                 val snapshot by vm.snapshot.collectAsState()
                 val settings by vm.settings.collectAsState()
                 val history by vm.history.collectAsState()
-                val isRefreshing by vm.isRefreshing.collectAsState()
+                val refreshStatus by vm.refreshStatus.collectAsState()
+                val usageLog by vm.usageLog.collectAsState()
                 val statusMessage by vm.statusMessage.collectAsState()
                 val credentials by vm.credentials.collectAsState()
                 val codexOAuthPending by vm.codexOAuthPending.collectAsState()
@@ -191,6 +192,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             listOf(
                                 stringResource(R.string.tab_quota),
+                                stringResource(R.string.tab_analytics),
                                 stringResource(R.string.tab_connect),
                                 stringResource(R.string.tab_settings)
                             ).forEachIndexed { index, label ->
@@ -224,17 +226,23 @@ class MainActivity : ComponentActivity() {
                                 settings = settings,
                                 history = history,
                                 viveEndsAtMs = viveEndsAtMs,
-                                isRefreshing = isRefreshing,
+                                refreshStatus = refreshStatus,
                                 onRefresh = { vm.refreshNow() },
                                 onLoadDemo = { vm.loadDemoPreview() },
-                                onNavigateConnections = { selectedTab = 1 },
+                                onNavigateConnections = { selectedTab = 2 },
                                 onViveCta = {
                                     if (!ViveCodingService.isRunningNow()) vm.toggleViveCoding()
                                     openStandby()
                                 },
                                 onExtendVive = { vm.extendVibeCoding() }
                             )
-                            1 -> ConnectionsScreen(
+                            1 -> AnalyticsScreen(
+                                snapshot = snapshot,
+                                settings = settings,
+                                history = history,
+                                usageLog = usageLog
+                            )
+                            2 -> ConnectionsScreen(
                                 snapshot = snapshot,
                                 settings = settings,
                                 credentials = credentials,
@@ -255,7 +263,7 @@ class MainActivity : ComponentActivity() {
                                 onClearClaude = { vm.clearClaudeCredentials() },
                                 onClearAntigravity = { vm.clearAntigravityWeb() }
                             )
-                            2 -> PreferencesScreen(
+                            3 -> PreferencesScreen(
                                 settings = settings,
                                 viveEndsAtMs = viveEndsAtMs,
                                 hasNotificationPermission = hasNotifPerm,
@@ -284,6 +292,8 @@ class MainActivity : ComponentActivity() {
                                 onNotifyThresholdChange = { vm.updateNotifyOnThreshold(it) },
                                 onThresholdPercentChange = { vm.updateThresholdPercent(it) },
                                 onNotifyCriticalChange = { vm.updateNotifyOnCritical(it) },
+                                onNotifyEtaChange = { vm.updateNotifyOnEta(it) },
+                                onEtaAlertMinutesChange = { vm.updateEtaAlertMinutes(it) },
                                 onCriticalThresholdPercentChange = { vm.updateCriticalThresholdPercent(it) },
                                 onToggleNotifyProvider = { vm.toggleNotifyProvider(it) },
                                 onNotifyFiveHourChange = { vm.updateNotifyFiveHour(it) },
