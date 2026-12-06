@@ -33,3 +33,9 @@
 ```
 
 빌드된 APK 경로: `app/build/outputs/apk/debug/app-debug.apk`
+
+### 공용 서명키
+
+`signing/quotapulse-release.jks` + `signing/signing.properties`로 debug·release 모두 같은 키로 서명합니다. 로컬·AGY·CI·클라우드 어디서 빌드해도 기존 설치 위에 업데이트됩니다. (저장소는 private 유지)
+
+인증서 SHA-256: `29:55:31:25:1D:76:E5:24:BA:67:D6:CE:54:E5:C9:37:75:E3:BC:E0:DE:3C:EE:02:2A:99:A3:2F:DB:AA:82:1A`
