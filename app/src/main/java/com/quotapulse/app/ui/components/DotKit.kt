@@ -1,6 +1,7 @@
 package com.quotapulse.app.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import com.quotapulse.app.data.model.QuotaHistoryPoint
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -72,6 +73,10 @@ data class QuotaEntry(
     val w5h: QuotaWindow?,
     val w7d: QuotaWindow?
 )
+
+/** Usage-time based depletion forecast for this row (see QuotaAnalytics.usageEtaMs). */
+fun QuotaEntry.usageEtaMs(history: Map<String, List<QuotaHistoryPoint>>, nowMs: Long = System.currentTimeMillis()): Long? =
+    com.quotapulse.app.data.model.QuotaAnalytics.usageEtaMs(quota.provider, w5h, w7d, history, nowMs)
 
 fun quotaEntries(snapshot: QuotaSnapshot, split: Boolean, nowMs: Long = System.currentTimeMillis()): List<QuotaEntry> {
     val gpt = snapshot[ProviderId.CODEX].withAutoResetApplied(nowMs)

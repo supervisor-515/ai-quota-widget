@@ -88,4 +88,77 @@ class QuotaAnalyticsTest {
         assertFalse(QuotaAnalytics.isWithinQuietHours(15, 13, 15))
         assertFalse(QuotaAnalytics.isWithinQuietHours(12, 13, 15))
     }
+
+    private val min = 60_000L
+
+    /** Two 30-minute sessions (+10% each) separated by 3 hours of idle time. */
+    private fun twoSessions(now: Long): List<QuotaHistoryPoint> {
+        val pts = mutableListOf<QuotaHistoryPoint>()
+        val s1 = now - 4 * 60 * min
+        for (i in 0..6) pts.add(QuotaHistoryPoint(s1 + i * 5 * min, 10.0 + i * 10.0 / 6))
+        for (k in 1..36) pts.add(QuotaHistoryPoint(s1 + 30 * min + k * 5 * min, 20.0)) // idle, flat
+        val s2 = now - 30 * min
+        for (i in 1..6) pts.add(QuotaHistoryPoint(s2 + i * 5 * min, 20.0 + i * 10.0 / 6))
+        return pts
+    }
+
+    @Test
+    fun activeBurnRate_ignoresIdleTime() {
+        val now = 1_700_000_000_000L
+        val rate = QuotaAnalytics.activeBurnRatePerHour(twoSessions(now), now, 24 * 60 * min)
+        assertNotNull(rate)
+        assertEquals(20.0, rate!!, 0.5) // 20% over 1 active hour, not 20% over 4 wall-clock hours
+    }
+
+    @Test
+    fun activeBurnRate_skipsResetDrop() {
+        val now = 1_700_000_000_000L
+        val pts = listOf(
+            QuotaHistoryPoint(now - 60 * min, 80.0),
+            QuotaHistoryPoint(now - 30 * min, 90.0),
+            QuotaHistoryPoint(now - 25 * min, 0.0), // reset
+            QuotaHistoryPoint(now - 20 * min, 3.0),
+            QuotaHistoryPoint(now, 9.0)
+        )
+        val rate = QuotaAnalytics.activeBurnRatePerHour(pts, now, 24 * 60 * min)
+        assertNotNull(rate)
+        assertEquals((10.0 + 9.0) / (55.0 / 60.0), rate!!, 0.5) // 30 + 25 active minutes
+    }
+
+    @Test
+    fun activeBurnRate_needsEnoughUsage() {
+        val now = 1_700_000_000_000L
+        val pts = listOf(QuotaHistoryPoint(now - 10 * min, 5.0), QuotaHistoryPoint(now, 6.0))
+        assertEquals(null, QuotaAnalytics.activeBurnRatePerHour(pts, now, 24 * 60 * min))
+    }
+
+    @Test
+    fun usageEta_onlyWhenItRunsOutBeforeReset() {
+        val now = 1_700_000_000_000L
+        val hist = mapOf(QuotaAnalytics.historyKey(ProviderId.CLAUDE, "c5") to twoSessions(now))
+        // 30% used -> 70% left at 20%/active hour = 3H30 of use
+        val w = QuotaWindow("c5", "5H", kind = WindowKind.FIVE_HOUR, usedPercent = 30.0, resetsAtEpochMs = now + 4 * 60 * min)
+        assertEquals(210.0, QuotaAnalytics.usageEtaMs(ProviderId.CLAUDE, w, null, hist, now)!! / min.toDouble(), 3.0)
+        val soonReset = w.copy(resetsAtEpochMs = now + 2 * 60 * min)
+        assertEquals(null, QuotaAnalytics.usageEtaMs(ProviderId.CLAUDE, soonReset, null, hist, now))
+    }
+
+    @Test
+    fun usageEta_takesWeeklyWhenItIsTheBindingLimit() {
+        val now = 1_700_000_000_000L
+        val hist = mapOf(
+            QuotaAnalytics.historyKey(ProviderId.CLAUDE, "c5") to twoSessions(now),
+            QuotaAnalytics.historyKey(ProviderId.CLAUDE, "c7") to twoSessions(now).map { it.copy(usedPercent = it.usedPercent / 2) }
+        )
+        val w5 = QuotaWindow("c5", "5H", kind = WindowKind.FIVE_HOUR, usedPercent = 10.0, resetsAtEpochMs = now + 3 * 60 * min)
+        val w7 = QuotaWindow("c7", "WK", kind = WindowKind.WEEKLY, usedPercent = 95.0, resetsAtEpochMs = now + 3 * 24 * 60 * min)
+        // 5H would not run out before its reset; weekly: 5% left at 10%/h = 30 min
+        assertEquals(30.0, QuotaAnalytics.usageEtaMs(ProviderId.CLAUDE, w5, w7, hist, now)!! / min.toDouble(), 2.0)
+    }
+
+    @Test
+    fun formatUsageEta_isCompact() {
+        assertEquals("ETA 1H20", TimeFormatter.formatUsageEta(80 * min))
+        assertEquals("ETA 1D06", TimeFormatter.formatUsageEta(30 * 60 * min))
+    }
 }

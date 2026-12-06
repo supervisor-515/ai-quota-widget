@@ -58,6 +58,7 @@ import com.quotapulse.app.ui.components.isLow
 import com.quotapulse.app.ui.components.numberColor
 import com.quotapulse.app.ui.components.quotaEntries
 import com.quotapulse.app.ui.components.shown
+import com.quotapulse.app.ui.components.usageEtaMs
 import com.quotapulse.app.ui.theme.Alert
 import com.quotapulse.app.ui.theme.Fg
 import com.quotapulse.app.ui.theme.FgDim
@@ -245,7 +246,7 @@ private fun EntryRow(
             )
             Row {
                 val r5 = entry.w5h?.let { TimeFormatter.formatWindowReset(it, nowMs) }.orEmpty()
-                val eta = pace?.estimatedDepletionMs?.let { stringResource(R.string.home_eta, shortDuration(it)) }
+                val eta = entry.usageEtaMs(history, nowMs)?.let { TimeFormatter.formatUsageEta(it) }
                 Mono("${stringResource(R.string.unit_5h)} $r5".trim(), color = FgMuted, size = 10.sp)
                 if (eta != null) {
                     Spacer(Modifier.width(8.dp))
@@ -286,11 +287,6 @@ private fun HistoryChart(label: String, window: QuotaWindow?, points: List<Quota
         }
         DotSparkline(values, fill = FgDim)
     }
-}
-
-private fun shortDuration(ms: Long): String {
-    val totalMin = (ms / 60_000L).coerceAtLeast(1L)
-    return String.format(Locale.US, "%dH%02d", totalMin / 60L, totalMin % 60L)
 }
 
 @Composable

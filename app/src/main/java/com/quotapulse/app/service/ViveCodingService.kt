@@ -27,6 +27,8 @@ import com.quotapulse.app.QuotaPulseApp
 import com.quotapulse.app.R
 import com.quotapulse.app.data.model.DisplayMetricMode
 import com.quotapulse.app.data.model.ProviderId
+import com.quotapulse.app.data.model.QuotaAnalytics
+import com.quotapulse.app.data.model.QuotaHistoryPoint
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.TimeFormatter
 import com.quotapulse.app.data.model.WindowKind
@@ -338,10 +340,21 @@ class ViveCodingService : Service() {
         fun fmtNum(w: com.quotapulse.app.data.model.QuotaWindow?): String =
             w?.displayPercent(mode)?.roundToInt()?.toString() ?: "--"
 
-        fun fmtLine(name: String, w5: com.quotapulse.app.data.model.QuotaWindow?, w7: com.quotapulse.app.data.model.QuotaWindow?): String {
+        val history = (application as QuotaPulseApp).store.loadHistory()
+        val etas = mutableListOf<Pair<String, Long>>()
+
+        fun fmtLine(
+            name: String,
+            provider: ProviderId,
+            w5: com.quotapulse.app.data.model.QuotaWindow?,
+            w7: com.quotapulse.app.data.model.QuotaWindow?
+        ): String {
+            val eta = QuotaAnalytics.usageEtaMs(provider, w5, w7, history, now)
+            eta?.let { etas.add(name to it) }
             val reset = w5?.let { TimeFormatter.formatWindowReset(it, now) }.orEmpty()
             val wk = w7?.let { TimeFormatter.formatWeekly(it.displayPercent(mode).roundToInt(), it, now) }.orEmpty()
-            return listOf("$name ${fmtNum(w5)}", reset, wk).filter { it.isNotBlank() }.joinToString(" · ")
+            val etaText = eta?.let { TimeFormatter.formatUsageEta(it) }.orEmpty()
+            return listOf("$name ${fmtNum(w5)}", etaText, reset, wk).filter { it.isNotBlank() }.joinToString(" · ")
         }
 
         val gpt5w = gptQ.windowFor(WindowKind.FIVE_HOUR)
@@ -364,12 +377,12 @@ class ViveCodingService : Service() {
         val gem5 = fmtNum(gem5w)
 
         val expandedBody = buildString {
-            appendLine(fmtLine("GPT", gpt5w, gptQ.windowFor(WindowKind.WEEKLY)))
-            appendLine(fmtLine("CLAUDE", claude5w, claudeQ.windowFor(WindowKind.WEEKLY)))
-            append(fmtLine("GEMINI", gem5w, gem7w))
+            appendLine(fmtLine("GPT", ProviderId.CODEX, gpt5w, gptQ.windowFor(WindowKind.WEEKLY)))
+            appendLine(fmtLine("CLAUDE", ProviderId.CLAUDE, claude5w, claudeQ.windowFor(WindowKind.WEEKLY)))
+            append(fmtLine("GEMINI", ProviderId.ANTIGRAVITY, gem5w, gem7w))
             if (agyCgpt5w != null || agyCgpt7w != null) {
                 appendLine()
-                append(fmtLine("AGY C/GPT", agyCgpt5w, agyCgpt7w))
+                append(fmtLine("AGY C/GPT", ProviderId.ANTIGRAVITY, agyCgpt5w, agyCgpt7w))
             }
         }
 
@@ -404,14 +417,18 @@ class ViveCodingService : Service() {
 
         val clock = TimeFormatter.formatViveClock(endAtEpochMs - now)
         val title = getString(R.string.notif_vive_title, if (pausedForScreenOff) "$clock · SLEEP" else clock)
-        val summaryBody = getString(R.string.notif_vive_body, gpt5, claude5, gem5)
+        val soonest = etas.minByOrNull { it.second }
+        val summaryBody = getString(R.string.notif_vive_body, gpt5, claude5, gem5).let { body ->
+            if (soonest == null) body else "${soonest.first} ${TimeFormatter.formatUsageEta(soonest.second)} · $body"
+        }
 
         if (Build.VERSION.SDK_INT >= 36) {
             val shortChipText = formatShortCriticalText(
                 snapshot = snapshot,
                 mode = mode,
                 splitAntigravity = splitAntigravity,
-                nowEpochMs = now
+                nowEpochMs = now,
+                history = history
             )
             return buildPromotedLiveNotification(
                 title = title,
@@ -514,12 +531,14 @@ class ViveCodingService : Service() {
          * Formats the shortest, most urgent 5h quota summary for the Android 16 Live Update / Now Bar chip.
          * Always picks the window with the lowest remaining 5h percentage and keeps text <= 6 chars
          * (e.g. "C 42%", "G 85%", "GM 72%", "GM100%", or "VIBE" when no data exists).
+         * When a usage-time depletion forecast exists it wins: "C 1H20", "GM0H45".
          */
         fun formatShortCriticalText(
             snapshot: QuotaSnapshot,
             mode: DisplayMetricMode = DisplayMetricMode.REMAINING,
             splitAntigravity: Boolean = true,
-            nowEpochMs: Long = System.currentTimeMillis()
+            nowEpochMs: Long = System.currentTimeMillis(),
+            history: Map<String, List<QuotaHistoryPoint>> = emptyMap()
         ): String {
             val gptQ = snapshot[ProviderId.CODEX].withAutoResetApplied(nowEpochMs)
             val claudeQ = snapshot[ProviderId.CLAUDE].withAutoResetApplied(nowEpochMs)
@@ -536,6 +555,29 @@ class ViveCodingService : Service() {
                 } else {
                     agyQ.windowFor(WindowKind.FIVE_HOUR)?.let { add("GM" to it) }
                 }
+            }
+
+            // Usage-time forecast first: the service that runs out soonest while in use ("C 1H20").
+            val etaCandidates = buildList {
+                fun add(code: String, q: com.quotapulse.app.data.model.ProviderQuota, group: String?) {
+                    val w5 = q.windowFor(WindowKind.FIVE_HOUR, group)
+                    val w7 = q.windowFor(WindowKind.WEEKLY, group)
+                    if (w5 == null && w7 == null) return
+                    QuotaAnalytics.usageEtaMs(q.provider, w5, w7, history, nowEpochMs)?.let { add(code to it) }
+                }
+                add("G", gptQ, null)
+                add("C", claudeQ, null)
+                if (splitAntigravity) {
+                    add("GM", agyQ, "Gemini")
+                    add("AG", agyQ, "Claude/GPT")
+                } else {
+                    add("GM", agyQ, null)
+                }
+            }
+            etaCandidates.minByOrNull { it.second }?.let { (code, eta) ->
+                val dur = TimeFormatter.formatDurationShort(eta)
+                val spaced = "$code $dur"
+                return if (spaced.length <= MAX_SHORT_CRITICAL_TEXT_LEN) spaced else "$code$dur"
             }
 
             val lowest = candidates.minByOrNull { (_, w) -> w.remainingPercent } ?: return "VIBE"

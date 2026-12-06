@@ -144,6 +144,92 @@ object QuotaAnalytics {
         return deltaUsed / elapsedHours
     }
 
+    /** Idle gap that splits two usage sessions: no increase for this long means the user stopped. */
+    const val SESSION_GAP_MS = 20L * 60_000L
+    /** Upper bound on how much active time a single sampled increase can claim (sparse background samples). */
+    const val MAX_STEP_CREDIT_MS = 30L * 60_000L
+    const val MIN_ACTIVE_MS = 5L * 60_000L
+    const val MIN_ACTIVE_USED = 2.0
+
+    /**
+     * Usage-time based burn rate: percent consumed per hour of *active* use.
+     * Wall-clock idle time (nights, breaks) is excluded by grouping increases into sessions;
+     * reset drops are skipped, so history across several cycles is used.
+     */
+    fun activeBurnRatePerHour(
+        history: List<QuotaHistoryPoint>,
+        nowEpochMs: Long,
+        lookbackMs: Long
+    ): Double? {
+        val pts = history
+            .filter { it.epochMs in (nowEpochMs - lookbackMs)..nowEpochMs }
+            .sortedBy { it.epochMs }
+        if (pts.size < 2) return null
+        var activeMs = 0L
+        var used = 0.0
+        var sessionStart = -1L
+        var sessionEnd = -1L
+        fun close() {
+            if (sessionStart >= 0L) activeMs += sessionEnd - sessionStart
+            sessionStart = -1L
+            sessionEnd = -1L
+        }
+        for (i in 1 until pts.size) {
+            val prev = pts[i - 1]
+            val cur = pts[i]
+            val delta = cur.usedPercent - prev.usedPercent
+            when {
+                delta < -0.5 -> close() // window reset
+                delta > 0.05 -> {
+                    val segStart = maxOf(prev.epochMs, cur.epochMs - MAX_STEP_CREDIT_MS)
+                    if (sessionStart >= 0L && segStart - sessionEnd <= SESSION_GAP_MS) {
+                        sessionEnd = cur.epochMs
+                    } else {
+                        close()
+                        sessionStart = segStart
+                        sessionEnd = cur.epochMs
+                    }
+                    used += delta
+                }
+            }
+        }
+        close()
+        if (activeMs < MIN_ACTIVE_MS || used < MIN_ACTIVE_USED) return null
+        return used / (activeMs.toDouble() / 3600_000.0)
+    }
+
+    /**
+     * Active-use time left on one window before it runs out, or null when it would not run out
+     * before its reset (or there is not enough usage history yet).
+     */
+    fun windowUsageEtaMs(
+        window: QuotaWindow,
+        history: List<QuotaHistoryPoint>,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Long? {
+        val lookback = if (window.kind == WindowKind.WEEKLY) WEEKLY_MS else 2L * 86400_000L
+        val rate = activeBurnRatePerHour(history, nowEpochMs, lookback) ?: return null
+        val remaining = window.remainingPercent
+        if (remaining <= 0.0) return 0L
+        val etaMs = (remaining / rate * 3600_000.0).toLong().coerceAtLeast(60_000L)
+        val resetIn = window.resetsAtEpochMs?.let { it - nowEpochMs }
+        return if (resetIn != null && resetIn > 0L && etaMs >= resetIn) null else etaMs
+    }
+
+    /**
+     * Usage-time based depletion forecast for one service: the active-use time until the first of its
+     * 5H / weekly windows runs out. Null when neither would run out before resetting.
+     */
+    fun usageEtaMs(
+        provider: ProviderId,
+        w5h: QuotaWindow?,
+        w7d: QuotaWindow?,
+        history: Map<String, List<QuotaHistoryPoint>>,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Long? = listOfNotNull(w5h, w7d)
+        .mapNotNull { w -> windowUsageEtaMs(w, history[historyKey(provider, w.id)].orEmpty(), nowEpochMs) }
+        .minOrNull()
+
     fun recommendBestProvider(
         snapshot: QuotaSnapshot,
         nowEpochMs: Long = System.currentTimeMillis()

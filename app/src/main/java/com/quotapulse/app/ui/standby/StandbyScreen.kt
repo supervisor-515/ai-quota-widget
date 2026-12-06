@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import com.quotapulse.app.R
 import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.ProviderStatus
+import com.quotapulse.app.data.model.QuotaHistoryPoint
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.TimeFormatter
 import com.quotapulse.app.ui.components.DotBar
@@ -71,6 +72,7 @@ import com.quotapulse.app.ui.components.headlineEntries
 import com.quotapulse.app.ui.components.isLow
 import com.quotapulse.app.ui.components.numberColor
 import com.quotapulse.app.ui.components.shown
+import com.quotapulse.app.ui.components.usageEtaMs
 import com.quotapulse.app.ui.theme.Alert
 import com.quotapulse.app.ui.theme.DotFont
 import com.quotapulse.app.ui.theme.Fg
@@ -86,6 +88,7 @@ private val TrackDark = Color(0xFF2A2A2A)
 fun StandbyScreen(
     snapshot: QuotaSnapshot,
     settings: AppSettings,
+    history: Map<String, List<QuotaHistoryPoint>>,
     viveEndsAtMs: Long,
     onRefresh: () -> Unit,
     onStartVive: () -> Unit,
@@ -160,6 +163,7 @@ fun StandbyScreen(
                         entry = entry,
                         settings = settings,
                         nowMs = nowMs,
+                        etaMs = entry.usageEtaMs(history, nowMs),
                         modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     if (index < entries.lastIndex) {
@@ -203,7 +207,7 @@ fun StandbyScreen(
 }
 
 @Composable
-private fun Panel(entry: QuotaEntry, settings: AppSettings, nowMs: Long, modifier: Modifier = Modifier) {
+private fun Panel(entry: QuotaEntry, settings: AppSettings, nowMs: Long, etaMs: Long?, modifier: Modifier = Modifier) {
     val w5h = entry.w5h
     val low = w5h?.isLow(settings) == true
     val needsLogin = entry.quota.status == ProviderStatus.UNAUTHENTICATED
@@ -249,6 +253,10 @@ private fun Panel(entry: QuotaEntry, settings: AppSettings, nowMs: Long, modifie
             entry.w7d?.let { w7 ->
                 Spacer(Modifier.height(6.dp))
                 Mono(TimeFormatter.formatWeekly(w7.shown(settings), w7, nowMs), color = FgMuted, size = 12.sp)
+            }
+            if (etaMs != null && !needsLogin) {
+                Spacer(Modifier.height(6.dp))
+                Mono(TimeFormatter.formatUsageEta(etaMs), color = Alert, size = 12.sp, bold = true)
             }
             Spacer(Modifier.weight(1f))
         }

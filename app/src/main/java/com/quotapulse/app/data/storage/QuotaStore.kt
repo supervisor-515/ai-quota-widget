@@ -288,6 +288,6 @@ class QuotaStore(context: Context) {
 
         private const val HISTORY_RETENTION_MS = 7L * 86400_000L
         private const val HISTORY_MIN_INTERVAL_MS = 5L * 60_000L
-        private const val HISTORY_MAX_POINTS_PER_WINDOW = 180
+        private const val HISTORY_MAX_POINTS_PER_WINDOW = 500
     }
 }

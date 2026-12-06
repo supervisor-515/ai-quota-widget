@@ -43,6 +43,7 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
             val app = context.applicationContext as QuotaPulseApp
             val snapshot = app.store.loadSnapshot()
             val settings = app.store.loadSettings()
+            val history = app.store.loadHistory()
             val now = System.currentTimeMillis()
             val p = WidgetBinder.palette(context, settings)
             val barWidth = (WidgetBinder.widthDp(appWidgetManager, appWidgetId, 250) - 32).toFloat()
@@ -70,7 +71,7 @@ class AllQuotaWidgetProvider : AppWidgetProvider() {
                     WidgetBinder.bindNumber(context, views, ids[3], null, settings, p, 18f)
                 } else {
                     views.setTextColor(ids[1], p.text)
-                    views.setTextViewText(ids[2], WidgetBinder.meta(context, entry, settings, now))
+                    views.setTextViewText(ids[2], WidgetBinder.meta(context, entry, settings, now, history, p.alert))
                     views.setTextColor(ids[2], p.muted)
                     WidgetBinder.bindNumber(context, views, ids[3], entry.w5h, settings, p, 18f)
                 }

@@ -42,6 +42,7 @@ class SingleProviderWidgetProvider : AppWidgetProvider() {
             val app = context.applicationContext as QuotaPulseApp
             val snapshot = app.store.loadSnapshot()
             val settings = app.store.loadSettings()
+            val history = app.store.loadHistory()
             val target = app.store.loadSingleWidgetTarget(appWidgetId)
             val now = System.currentTimeMillis()
             val p = WidgetBinder.palette(context, settings)
@@ -62,7 +63,7 @@ class SingleProviderWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.tv_single_title, if (login) p.alert else p.text)
             views.setTextViewText(
                 R.id.tv_single_meta,
-                if (login) context.getString(R.string.state_login) else WidgetBinder.meta(context, entry, settings, now)
+                if (login) context.getString(R.string.state_login) else WidgetBinder.meta(context, entry, settings, now, history, p.alert)
             )
             views.setTextColor(R.id.tv_single_meta, if (login) p.alert else p.muted)
             WidgetBinder.bindBar(context, views, R.id.iv_single_bar, entry.w5h, settings, p, barWidth)

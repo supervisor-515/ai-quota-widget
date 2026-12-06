@@ -44,10 +44,12 @@ class ViveStandbyActivity : ComponentActivity() {
                 val snapshot by app.store.snapshotFlow.collectAsState()
                 val settings by app.store.settingsFlow.collectAsState()
                 val viveEndsAt by ViveCodingService.endsAtEpochMs.collectAsState()
+                val history by app.store.historyFlow.collectAsState()
 
                 StandbyScreen(
                     snapshot = snapshot,
                     settings = settings,
+                    history = history,
                     viveEndsAtMs = viveEndsAt,
                     onRefresh = { refreshNow() },
                     onStartVive = { ViveCodingService.start(this) },

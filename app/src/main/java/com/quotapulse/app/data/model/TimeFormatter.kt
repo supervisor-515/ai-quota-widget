@@ -85,6 +85,20 @@ object TimeFormatter {
         return if (reset.isEmpty()) "WK $shown" else "WK $shown $reset"
     }
 
+    /** Compact duration: "0H45", "2H14", "1D06". */
+    fun formatDurationShort(ms: Long): String {
+        val totalMin = max(0L, ms / 60_000L)
+        val days = totalMin / (60L * 24L)
+        return if (days > 0L) {
+            String.format(Locale.US, "%dD%02d", days, (totalMin % (60L * 24L)) / 60L)
+        } else {
+            String.format(Locale.US, "%dH%02d", totalMin / 60L, totalMin % 60L)
+        }
+    }
+
+    /** Usage-time depletion forecast label: "ETA 1H20". */
+    fun formatUsageEta(ms: Long): String = "ETA ${formatDurationShort(ms)}"
+
     /** Elapsed time since last sync: "12M AGO" / "3H AGO". */
     fun formatAgo(epochMs: Long, nowEpochMs: Long = System.currentTimeMillis()): String {
         if (epochMs <= 0L) return "--"

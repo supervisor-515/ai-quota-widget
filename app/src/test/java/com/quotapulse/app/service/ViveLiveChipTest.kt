@@ -4,6 +4,8 @@ import com.quotapulse.app.data.model.DisplayMetricMode
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderQuota
 import com.quotapulse.app.data.model.ProviderStatus
+import com.quotapulse.app.data.model.QuotaAnalytics
+import com.quotapulse.app.data.model.QuotaHistoryPoint
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.QuotaWindow
 import com.quotapulse.app.data.model.WindowKind
@@ -130,5 +132,21 @@ class ViveLiveChipTest {
     @Test
     fun `pins Android 16 promoted ongoing extra key`() {
         assertEquals("android.requestPromotedOngoing", ViveCodingService.EXTRA_REQUEST_PROMOTED_ONGOING)
+    }
+
+    @Test
+    fun `usage forecast wins over lowest percent on the chip`() {
+        val snap = snapshotWith(
+            codexWindows = listOf(window("gpt_5h", usedPercent = 80.0, resetsAt = now + 4 * 3_600_000L)), // 20% left, no history
+            claudeWindows = listOf(window("cld_5h", usedPercent = 50.0, resetsAt = now + 4 * 3_600_000L))  // 50% left
+        )
+        val m = 60_000L
+        val history = mapOf(
+            QuotaAnalytics.historyKey(ProviderId.CLAUDE, "cld_5h") to
+                (0..6).map { QuotaHistoryPoint(now - 60 * m + it * 10 * m, 25.0 + it * 25.0 / 6) } // 25%/active hour
+        )
+        val chip = ViveCodingService.formatShortCriticalText(snap, DisplayMetricMode.REMAINING, true, now, history)
+        assertEquals("C 2H00", chip)
+        assertTrue(chip.length <= ViveCodingService.MAX_SHORT_CRITICAL_TEXT_LEN)
     }
 }

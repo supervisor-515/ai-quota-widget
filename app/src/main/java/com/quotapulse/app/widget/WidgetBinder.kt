@@ -5,11 +5,17 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.widget.RemoteViews
 import com.quotapulse.app.MainActivity
 import com.quotapulse.app.R
 import com.quotapulse.app.data.model.AppSettings
 import com.quotapulse.app.data.model.ProviderStatus
+import com.quotapulse.app.data.model.QuotaHistoryPoint
 import com.quotapulse.app.data.model.QuotaSnapshot
 import com.quotapulse.app.data.model.QuotaWindow
 import com.quotapulse.app.data.model.TimeFormatter
@@ -18,6 +24,7 @@ import com.quotapulse.app.ui.components.QuotaEntry
 import com.quotapulse.app.ui.components.fillFraction
 import com.quotapulse.app.ui.components.isLow
 import com.quotapulse.app.ui.components.shown
+import com.quotapulse.app.ui.components.usageEtaMs
 
 /** Shared binding helpers for the B-style RemoteViews widgets. */
 object WidgetBinder {
@@ -55,12 +62,26 @@ object WidgetBinder {
         else -> p.text
     }
 
-    /** "↻ 2H14 · WK 81 ↻3D04" */
-    fun meta(context: Context, entry: QuotaEntry, settings: AppSettings, nowMs: Long): String =
-        listOfNotNull(
+    /** "ETA 1H20 · ↻ 2H14 · WK 81 ↻3D04" (ETA first, in the alert color, so it survives ellipsizing). */
+    fun meta(
+        context: Context,
+        entry: QuotaEntry,
+        settings: AppSettings,
+        nowMs: Long,
+        history: Map<String, List<QuotaHistoryPoint>> = emptyMap(),
+        etaColor: Int? = null
+    ): CharSequence {
+        val rest = listOfNotNull(
             entry.w5h?.let { TimeFormatter.formatWindowReset(it, nowMs) }?.takeIf { it.isNotBlank() },
             entry.w7d?.let { TimeFormatter.formatWeekly(it.shown(settings), it, nowMs) }
         ).joinToString(" · ")
+        val eta = entry.usageEtaMs(history, nowMs)?.let { TimeFormatter.formatUsageEta(it) } ?: return rest
+        val out = SpannableStringBuilder(eta)
+        if (etaColor != null) out.setSpan(ForegroundColorSpan(etaColor), 0, eta.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        out.setSpan(StyleSpan(Typeface.BOLD), 0, eta.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (rest.isNotEmpty()) out.append(" · ").append(rest)
+        return out
+    }
 
     fun syncLabel(context: Context, snapshot: QuotaSnapshot, isRefreshing: Boolean, nowMs: Long): String = when {
         isRefreshing -> "↻"
