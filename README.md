@@ -35,6 +35,10 @@
 
 빌드된 APK 경로: `app/build/outputs/apk/debug/app-debug.apk`
 
+### 배포 (GitHub Actions → Releases)
+
+`main`에 push하면 Actions가 테스트 후 공용 키로 서명한 release APK를 빌드합니다. `app/build.gradle.kts`의 `versionName`이 새 값이면 `vX.Y.Z` 태그로 **GitHub Releases**에 `QuotaPulse-vX.Y.Z.apk`가 자동 게시됩니다. APK를 저장소에 커밋하지 않습니다 — 새 버전은 `versionCode`·`versionName`만 올려서 push.
+
 ### 공용 서명키
 
 `signing/quotapulse-release.jks` + `signing/signing.properties`로 debug·release 모두 같은 키로 서명합니다. 로컬·AGY·CI·클라우드 어디서 빌드해도 기존 설치 위에 업데이트됩니다. (저장소는 private 유지)

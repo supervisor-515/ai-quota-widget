@@ -5,6 +5,10 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -19,11 +23,35 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
-      - name: Run Android unit tests & build Debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug
+      - name: Unit tests & signed release APK
+        run: ./gradlew testDebugUnitTest assembleRelease
 
-      - name: Upload Debug APK
+      - name: Name APK by version
+        id: ver
+        run: |
+          VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cp app/build/outputs/apk/release/app-release.apk "QuotaPulse-v$VERSION.apk"
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: QuotaPulse-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: QuotaPulse-v${{ steps.ver.outputs.version }}
+          path: QuotaPulse-v${{ steps.ver.outputs.version }}.apk
+
+      # A new versionName on main publishes a GitHub Release with the signed APK.
+      # Pushes that keep the same versionName leave the existing release untouched.
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION already released"
+          else
+            gh release create "v$VERSION" "QuotaPulse-v$VERSION.apk" \
+              --title "QuotaPulse v$VERSION" \
+              --target "$GITHUB_SHA" \
+              --notes "$(git log -1 --pretty=%B)"
+          fi
