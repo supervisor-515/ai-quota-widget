@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** One service row as the analytics see it: GPT / CLAUDE / GEMINI / AGY C/GPT. */
 data class UsageSeries(
@@ -32,6 +33,138 @@ fun usageSeries(snapshot: QuotaSnapshot, nowMs: Long = System.currentTimeMillis(
         if (hasCgpt) {
             add(UsageSeries(UsageLog.AGY_CGPT, agy, agy.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT"), agy.windowFor(WindowKind.WEEKLY, "Claude/GPT")))
         }
+    }
+}
+
+enum class WeeklyPaceVerdict {
+    DEPLETED,
+    OVER_PACE,
+    ON_TRACK,
+    HEADROOM,
+    UNKNOWN
+}
+
+data class DepletionEvent(
+    val series: String,
+    val kind: WindowKind,
+    val epochMs: Long
+)
+
+data class ServiceOverview(
+    val seriesKey: String,
+    val quota: ProviderQuota,
+    val w5h: QuotaWindow?,
+    val w7d: QuotaWindow?,
+    val paceInfo: WindowPaceInfo?,
+    val paceDeltaPctPoints: Int?,
+    val verdict: WeeklyPaceVerdict,
+    val periodTotal5h: Double,
+    val periodTotalWk: Double,
+    val depletions5h: Int,
+    val depletionsWk: Int
+) {
+    val cycles5h: Double get() = periodTotal5h / 100.0
+    val totalDepletions: Int get() = depletions5h + depletionsWk
+    val isAlert: Boolean get() = verdict == WeeklyPaceVerdict.DEPLETED || verdict == WeeklyPaceVerdict.OVER_PACE
+}
+
+fun computeServiceOverviews(
+    snapshot: QuotaSnapshot,
+    log: UsageLog,
+    splitAntigravity: Boolean,
+    days: Int,
+    nowMs: Long = System.currentTimeMillis(),
+    zone: ZoneId = ZoneId.systemDefault()
+): List<ServiceOverview> {
+    val hourMs = 3_600_000L
+    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    val startDate = today.minusDays((days - 1).toLong())
+    val startMs = startDate.atStartOfDay(zone).toInstant().toEpochMilli()
+
+    val gpt = snapshot[ProviderId.CODEX].withAutoResetApplied(nowMs)
+    val claude = snapshot[ProviderId.CLAUDE].withAutoResetApplied(nowMs)
+    val agy = snapshot[ProviderId.ANTIGRAVITY].withAutoResetApplied(nowMs)
+    val hasCgpt = agy.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT") != null ||
+        agy.windowFor(WindowKind.WEEKLY, "Claude/GPT") != null
+
+    val candidates = buildList {
+        add(UsageSeries(UsageLog.GPT, gpt, gpt.windowFor(WindowKind.FIVE_HOUR), gpt.windowFor(WindowKind.WEEKLY)))
+        add(UsageSeries(UsageLog.CLAUDE, claude, claude.windowFor(WindowKind.FIVE_HOUR), claude.windowFor(WindowKind.WEEKLY)))
+        if (splitAntigravity) {
+            add(
+                UsageSeries(
+                    UsageLog.GEMINI,
+                    agy,
+                    agy.windowFor(WindowKind.FIVE_HOUR, "Gemini")
+                        ?: agy.windowFor(WindowKind.FIVE_HOUR).takeIf { !hasCgpt },
+                    agy.windowFor(WindowKind.WEEKLY, "Gemini")
+                        ?: agy.windowFor(WindowKind.WEEKLY).takeIf { !hasCgpt }
+                )
+            )
+            add(
+                UsageSeries(
+                    UsageLog.AGY_CGPT,
+                    agy,
+                    agy.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT"),
+                    agy.windowFor(WindowKind.WEEKLY, "Claude/GPT")
+                )
+            )
+        } else {
+            add(
+                UsageSeries(
+                    UsageLog.GEMINI,
+                    agy,
+                    agy.windowFor(WindowKind.FIVE_HOUR),
+                    agy.windowFor(WindowKind.WEEKLY)
+                )
+            )
+        }
+    }
+
+    return candidates.mapNotNull { s ->
+        val buckets = log.series[s.label].orEmpty().filter { b ->
+            val ms = b.hourEpoch * hourMs
+            ms in startMs..nowMs
+        }
+        val depl5h = log.depletions["${s.label}:5H"].orEmpty().count { it in startMs..nowMs }
+        val deplWk = log.depletions["${s.label}:WK"].orEmpty().count { it in startMs..nowMs }
+        val total5h = buckets.sumOf { it.used5h }
+        val totalWk = buckets.sumOf { it.usedWk }
+        val hasLogActivity = total5h > 0.0 || totalWk > 0.0 || depl5h > 0 || deplWk > 0
+        val hasStatus = s.quota.status == ProviderStatus.OK || s.quota.status == ProviderStatus.STALE
+        val isActive = when (s.label) {
+            UsageLog.AGY_CGPT -> s.w5h != null || s.w7d != null || hasLogActivity
+            UsageLog.GEMINI -> s.w5h != null || s.w7d != null || (!hasCgpt && hasStatus) || hasLogActivity
+            else -> s.w5h != null || s.w7d != null || hasStatus || hasLogActivity
+        }
+        if (!isActive) return@mapNotNull null
+
+        val w7 = s.w7d
+        val paceInfo = w7?.let { QuotaAnalytics.evaluateWindowPace(it, emptyList(), nowMs) }
+        val rawDelta = if (w7 != null && paceInfo != null) w7.clampedUsedPercent - paceInfo.elapsedPercent else null
+        val paceDeltaPctPoints = rawDelta?.roundToInt()
+        val verdict = when {
+            w7 == null -> WeeklyPaceVerdict.UNKNOWN
+            w7.remainingPercent.roundToInt() <= 0 -> WeeklyPaceVerdict.DEPLETED
+            rawDelta == null -> WeeklyPaceVerdict.UNKNOWN
+            w7.clampedUsedPercent >= 90.0 || rawDelta >= 10.0 -> WeeklyPaceVerdict.OVER_PACE
+            rawDelta <= -10.0 -> WeeklyPaceVerdict.HEADROOM
+            else -> WeeklyPaceVerdict.ON_TRACK
+        }
+
+        ServiceOverview(
+            seriesKey = s.label,
+            quota = s.quota,
+            w5h = s.w5h,
+            w7d = w7,
+            paceInfo = paceInfo,
+            paceDeltaPctPoints = paceDeltaPctPoints,
+            verdict = verdict,
+            periodTotal5h = total5h,
+            periodTotalWk = totalWk,
+            depletions5h = depl5h,
+            depletionsWk = deplWk
+        )
     }
 }
 
@@ -137,7 +270,7 @@ data class UsageLog(
     }
 }
 
-/** Everything the analytics screen shows for one service (or all) over a period. */
+/** Everything the analytics screen computes for one service (or all) over a period. */
 data class UsageAnalysis(
     val days: Int,
     val coveredDays: Int,
@@ -155,11 +288,16 @@ data class UsageAnalysis(
     val depletions5h: Int,
     val depletionsWk: Int,
     val share: List<Pair<String, Double>>, // service → share of active time (0..1)
-    val longestStreakMinutes: Double     // longest run of consecutive active hours, in minutes
+    val longestStreakMinutes: Double,    // longest run of consecutive active hours, in minutes
+    val depletionDayIndices: Set<Int> = emptySet(),
+    val recentDepletions: List<DepletionEvent> = emptyList()
 ) {
     val avgActiveMinutesPerDay: Double get() = if (coveredDays > 0) activeMinutes / coveredDays else 0.0
     val avg5hPerActiveDay: Double get() = if (activeDays > 0) total5h / activeDays else 0.0
+    val cycles5h: Double get() = total5h / 100.0
+    val avg5hPerCoveredDay: Double get() = if (coveredDays > 0) total5h / coveredDays else 0.0
     val hasData: Boolean get() = activeMinutes > 0.0 || total5h > 0.0
+    val hasAnyActivity: Boolean get() = total5h > 0.0 || totalWk > 0.0 || depletions5h > 0 || depletionsWk > 0
 
     companion object {
         enum class Metric { USAGE, TIME }
@@ -234,7 +372,28 @@ data class UsageAnalysis(
                 prevHour = he
             }
 
-            fun countDepl(kind: String) = keys.sumOf { k -> log.depletions["$k:$kind"].orEmpty().count { it in startMs..nowMs } }
+            val depletionEvents = mutableListOf<DepletionEvent>()
+            val depletionDayIndices = mutableSetOf<Int>()
+            var depletions5h = 0
+            var depletionsWk = 0
+            for (k in keys) {
+                for (ts in log.depletions["$k:5H"].orEmpty()) {
+                    if (ts in startMs..nowMs) {
+                        depletions5h++
+                        depletionEvents.add(DepletionEvent(k, WindowKind.FIVE_HOUR, ts))
+                        val dayIdx = (Instant.ofEpochMilli(ts).atZone(zone).toLocalDate().toEpochDay() - startDate.toEpochDay()).toInt()
+                        if (dayIdx in 0 until days) depletionDayIndices.add(dayIdx)
+                    }
+                }
+                for (ts in log.depletions["$k:WK"].orEmpty()) {
+                    if (ts in startMs..nowMs) {
+                        depletionsWk++
+                        depletionEvents.add(DepletionEvent(k, WindowKind.WEEKLY, ts))
+                        val dayIdx = (Instant.ofEpochMilli(ts).atZone(zone).toLocalDate().toEpochDay() - startDate.toEpochDay()).toInt()
+                        if (dayIdx in 0 until days) depletionDayIndices.add(dayIdx)
+                    }
+                }
+            }
 
             return UsageAnalysis(
                 days = days,
@@ -250,10 +409,12 @@ data class UsageAnalysis(
                 daily = daily,
                 peakHour = byHour.indices.maxByOrNull { byHour[it] }?.takeIf { byHour[it] > 0.0 },
                 peakWeekday = byWeekday.indices.maxByOrNull { byWeekday[it] }?.takeIf { byWeekday[it] > 0.0 },
-                depletions5h = countDepl("5H"),
-                depletionsWk = countDepl("WK"),
+                depletions5h = depletions5h,
+                depletionsWk = depletionsWk,
                 share = if (serviceMinutes > 0.0) perService.map { (k, v) -> k to v / serviceMinutes }.sortedByDescending { it.second } else emptyList(),
-                longestStreakMinutes = longest
+                longestStreakMinutes = longest,
+                depletionDayIndices = depletionDayIndices,
+                recentDepletions = depletionEvents.sortedByDescending { it.epochMs }
             )
         }
     }

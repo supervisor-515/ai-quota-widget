@@ -1,6 +1,7 @@
 package com.quotapulse.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -30,79 +31,97 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quotapulse.app.R
 import com.quotapulse.app.data.model.AppSettings
-import com.quotapulse.app.data.model.QuotaAnalytics
 import com.quotapulse.app.data.model.QuotaHistoryPoint
 import com.quotapulse.app.data.model.QuotaSnapshot
+import com.quotapulse.app.data.model.ServiceOverview
 import com.quotapulse.app.data.model.TimeFormatter
 import com.quotapulse.app.data.model.UsageAnalysis
 import com.quotapulse.app.data.model.UsageLog
-import com.quotapulse.app.data.model.usageSeries
+import com.quotapulse.app.data.model.WeeklyPaceVerdict
+import com.quotapulse.app.data.model.WindowKind
+import com.quotapulse.app.data.model.computeServiceOverviews
 import com.quotapulse.app.ui.components.DotBar
 import com.quotapulse.app.ui.components.DotNumber
 import com.quotapulse.app.ui.components.Mono
 import com.quotapulse.app.ui.components.Segmented
+import com.quotapulse.app.ui.components.fillFraction
+import com.quotapulse.app.ui.components.isLow
+import com.quotapulse.app.ui.components.shown
 import com.quotapulse.app.ui.theme.Alert
 import com.quotapulse.app.ui.theme.Fg
 import com.quotapulse.app.ui.theme.FgDim
 import com.quotapulse.app.ui.theme.FgMuted
 import com.quotapulse.app.ui.theme.InkLine
 import com.quotapulse.app.ui.theme.InkTrack
-import com.quotapulse.app.ui.theme.MonoFont
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Locale
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private val WEEKDAYS = listOf("월", "화", "수", "목", "금", "토", "일")
-private val DotMid = Color(0xFF555555)
 
 /**
- * Usage analytics: when and how much you use each service, from the 90-day hourly usage log.
- * USAGE = % of the 5H window consumed; TIME = minutes of active use.
+ * Usage analytics:
+ * 1) Per-service weekly pace & bottleneck comparison (no cross-service percentage summing).
+ * 2) Single-service 5h consumption cycles, daily depletion highlights, peak hours, and 0%-wall log.
  */
 @Composable
 fun AnalyticsScreen(
     snapshot: QuotaSnapshot,
     settings: AppSettings,
-    history: Map<String, List<QuotaHistoryPoint>>,
+    @Suppress("UNUSED_PARAMETER") history: Map<String, List<QuotaHistoryPoint>>,
     usageLog: UsageLog
 ) {
     var days by rememberSaveable { mutableIntStateOf(7) }
-    var service by rememberSaveable { mutableStateOf<String?>(null) }
-    var metricTime by rememberSaveable { mutableStateOf(true) }
-    val metric = if (metricTime) UsageAnalysis.Companion.Metric.TIME else UsageAnalysis.Companion.Metric.USAGE
+    var selectedService by rememberSaveable { mutableStateOf<String?>(null) }
     val nowMs = remember(usageLog, snapshot) { System.currentTimeMillis() }
-    val a = remember(usageLog, service, days, metric, nowMs) { UsageAnalysis.compute(usageLog, service, days, metric, nowMs) }
-    val unit: (Double) -> String = { v -> if (metricTime) durationLabel(v) else pct(v) }
+    val zone = remember { ZoneId.systemDefault() }
+
+    val overviews = remember(snapshot, usageLog, settings.splitAntigravityGroups, days, nowMs, zone) {
+        computeServiceOverviews(snapshot, usageLog, settings.splitAntigravityGroups, days, nowMs, zone)
+    }
+    val coveredDays = remember(usageLog.firstSampleMs, days, nowMs, zone) {
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val startDate = today.minusDays((days - 1).toLong())
+        val firstDay = if (usageLog.firstSampleMs > 0L) {
+            Instant.ofEpochMilli(usageLog.firstSampleMs).atZone(zone).toLocalDate()
+        } else {
+            today
+        }
+        (today.toEpochDay() - maxOf(firstDay, startDate).toEpochDay() + 1).toInt().coerceIn(1, days)
+    }
+
+    val availableKeys = overviews.map { it.seriesKey }
+    val defaultKey = overviews
+        .maxWithOrNull(compareBy<ServiceOverview>({ it.periodTotal5h }, { it.totalDepletions }))
+        ?.seriesKey ?: overviews.firstOrNull()?.seriesKey
+    val activeKey = selectedService?.takeIf { it in availableKeys } ?: defaultKey
+    val detail = remember(usageLog, activeKey, days, nowMs, zone) {
+        activeKey?.let {
+            UsageAnalysis.compute(usageLog, it, days, UsageAnalysis.Companion.Metric.USAGE, nowMs, zone)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
         contentPadding = PaddingValues(top = 18.dp, bottom = 28.dp)
     ) {
         item {
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Mono(stringResource(R.string.an_header), bold = true, spacing = 2.sp, modifier = Modifier.weight(1f))
-                if (!snapshot.isDemoData && usageLog.firstSampleMs > 0L && a.coveredDays < days) {
-                    Mono(stringResource(R.string.an_collecting, a.coveredDays), color = FgMuted, size = 10.sp)
+                when {
+                    snapshot.isDemoData -> Mono(stringResource(R.string.sample_badge), color = FgMuted, size = 10.sp)
+                    usageLog.firstSampleMs > 0L && coveredDays < days ->
+                        Mono(stringResource(R.string.an_collecting, coveredDays), color = FgMuted, size = 10.sp)
                 }
             }
             Spacer(Modifier.height(16.dp))
             Segmented(listOf(7 to "7D", 30 to "30D", 90 to "90D"), days) { days = it }
-            Spacer(Modifier.height(8.dp))
-            Segmented(
-                listOf<Pair<String?, String>>(null to stringResource(R.string.an_all)) +
-                    UsageLog.ALL_SERIES.map { it to shortSeries(it) },
-                service
-            ) { service = it }
-            Spacer(Modifier.height(8.dp))
-            Segmented(
-                listOf(true to stringResource(R.string.an_metric_time), false to stringResource(R.string.an_metric_usage)),
-                metricTime
-            ) { metricTime = it }
             Spacer(Modifier.height(18.dp))
             HorizontalDivider(color = InkLine)
         }
 
-        if (!a.hasData) {
+        if (overviews.isEmpty() || activeKey == null || detail == null) {
             item {
                 Spacer(Modifier.height(28.dp))
                 Mono(stringResource(R.string.an_empty), color = FgMuted, size = 11.sp)
@@ -110,139 +129,218 @@ fun AnalyticsScreen(
                 HorizontalDivider(color = InkLine)
             }
         } else {
-            // ── Summary ─────────────────────────────────────────────────────
-            item {
-                Spacer(Modifier.height(16.dp))
-                StatRow(
-                    stringResource(R.string.an_total_time) to durationLabel(a.activeMinutes),
-                    stringResource(R.string.an_per_day) to durationLabel(a.avgActiveMinutesPerDay)
-                )
-                StatRow(
-                    stringResource(R.string.an_used_5h) to pct(a.total5h),
-                    stringResource(R.string.an_used_wk) to pct(a.totalWk)
-                )
-                StatRow(
-                    stringResource(R.string.an_rate) to (a.ratePerActiveHour?.let { String.format(Locale.US, "%.1f", it) } ?: "--"),
-                    stringResource(R.string.an_active_days) to "${a.activeDays}/${a.coveredDays}D"
-                )
-                StatRow(
-                    stringResource(R.string.an_peak_hour) to (a.peakHour?.let { String.format(Locale.US, "%02d–%02d", it, (it + 1) % 24) } ?: "--"),
-                    stringResource(R.string.an_peak_day) to (a.peakWeekday?.let { WEEKDAYS[it] } ?: "--")
-                )
-                StatRow(
-                    stringResource(R.string.an_depl_5h) to "${a.depletions5h}×",
-                    stringResource(R.string.an_depl_wk) to "${a.depletionsWk}×",
-                    alertSecond = a.depletionsWk > 0,
-                    alertFirst = a.depletions5h > 0
-                )
-                StatRow(stringResource(R.string.an_streak) to durationLabel(a.longestStreakMinutes), null)
-                Spacer(Modifier.height(6.dp))
-                HorizontalDivider(color = InkLine)
-            }
 
-            // ── By hour of day ──────────────────────────────────────────────
+            // ── Tier 1: Per-service weekly pace & bottleneck comparison ─────────
             item {
-                Section(stringResource(R.string.an_by_hour), a.peakHour?.let { "PEAK ${unit(a.byHour[it])}" })
-                DotColumns(a.byHour, rows = 8, highlight = a.peakHour)
-                Spacer(Modifier.height(4.dp))
-                AxisLabels(listOf("00", "06", "12", "18", "24"))
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = InkLine)
+                Section(stringResource(R.string.an_pace_header), "WK · ${days}D")
             }
-
-            // ── Weekday × hour heatmap ──────────────────────────────────────
-            item {
-                Section(stringResource(R.string.an_heat), null)
-                Heatmap(a.heat)
-                Spacer(Modifier.height(4.dp))
-                Row {
-                    Spacer(Modifier.width(18.dp))
-                    AxisLabels(listOf("00", "06", "12", "18", "24"), Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(14.dp))
-                val maxWd = a.byWeekday.maxOrNull()?.takeIf { it > 0.0 } ?: 1.0
-                WEEKDAYS.forEachIndexed { i, d ->
-                    Row(modifier = Modifier.padding(vertical = 3.dp)) {
-                        Mono(d, color = if (i == a.peakWeekday) Fg else FgMuted, size = 10.sp, modifier = Modifier.width(18.dp))
-                        DotBar(
-                            progress = (a.byWeekday[i] / maxWd).toFloat(),
-                            modifier = Modifier.weight(1f).padding(top = 3.dp),
-                            fill = if (i == a.peakWeekday) Fg else FgDim
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Mono(unit(a.byWeekday[i]), color = FgMuted, size = 10.sp, modifier = Modifier.width(48.dp))
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = InkLine)
-            }
-
-            // ── Daily ───────────────────────────────────────────────────────
-            item {
-                val maxDay = a.daily.indices.maxByOrNull { a.daily[it] }
-                Section(stringResource(R.string.an_daily), maxDay?.let { "MAX ${unit(a.daily[it])}" })
-                DotColumns(a.daily, rows = 6, highlight = null, last = true)
-                Spacer(Modifier.height(4.dp))
-                AxisLabels(listOf("-${days - 1}D", "TODAY"))
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = InkLine)
-            }
-
-            // ── Share between services (ALL only) ───────────────────────────
-            if (service == null && a.share.size > 1) {
-                item {
-                    Section(stringResource(R.string.an_share), null)
-                    a.share.forEach { (key, frac) ->
-                        Row(modifier = Modifier.padding(vertical = 5.dp)) {
-                            Mono(shortSeries(key), bold = true, size = 10.sp, modifier = Modifier.width(56.dp))
-                            DotBar(progress = frac.toFloat(), modifier = Modifier.weight(1f).padding(top = 3.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Mono("${(frac * 100).roundToInt()}%", color = FgMuted, size = 10.sp, modifier = Modifier.width(36.dp))
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
+            overviews.forEach { ov ->
+                item(key = "ov_${ov.seriesKey}") {
+                    ServicePaceRow(
+                        ov = ov,
+                        selected = ov.seriesKey == activeKey,
+                        settings = settings,
+                        nowMs = nowMs,
+                        onClick = { selectedService = ov.seriesKey }
+                    )
                     HorizontalDivider(color = InkLine)
                 }
             }
-        }
 
-        // ── Pace right now + what "쓰면 소진" means ─────────────────────────────
-        item {
-            Section(stringResource(R.string.an_now), null)
-            val rows = usageSeries(snapshot, nowMs).filter { service == null || it.label == service }
-                .filter { it.w5h != null || it.w7d != null }
-            rows.forEach { s ->
-                val rate = s.w5h?.let { QuotaAnalytics.windowActiveRate(s.quota.provider, it, history, nowMs) }
-                val eta = QuotaAnalytics.usageEta(s.quota.provider, s.w5h, s.w7d, history, nowMs)
-                Row(modifier = Modifier.padding(vertical = 6.dp)) {
-                    Mono(shortSeries(s.label), bold = true, size = 10.sp, modifier = Modifier.width(56.dp))
-                    Mono(
-                        rate?.let { String.format(Locale.US, "%.0f%%/H", it) } ?: "--",
-                        color = FgMuted,
-                        size = 10.sp,
-                        modifier = Modifier.width(64.dp)
+            // ── Tier 2: Single-service detail ─────────────────────────────────
+            item {
+                Spacer(Modifier.height(16.dp))
+                if (overviews.size > 1) {
+                    Segmented(
+                        options = overviews.map { it.seriesKey to shortSeries(it.seriesKey) },
+                        selected = activeKey,
+                        onSelect = { selectedService = it }
                     )
-                    Mono(
-                        eta?.let { TimeFormatter.formatUsageEta(it) } ?: if (rate != null) stringResource(R.string.an_safe) else "--",
-                        color = if (eta != null) Alert else FgMuted,
-                        bold = eta != null,
-                        size = 10.sp,
-                        modifier = Modifier.weight(1f)
+                } else {
+                    Mono(activeKey, bold = true, size = 11.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+
+            if (!detail.hasAnyActivity) {
+                item {
+                    Spacer(Modifier.height(12.dp))
+                    Mono(stringResource(R.string.an_service_empty), color = FgMuted, size = 11.sp)
+                    Spacer(Modifier.height(20.dp))
+                    HorizontalDivider(color = InkLine)
+                }
+            } else {
+                item {
+                    StatRow(
+                        stringResource(R.string.an_cycles_5h) to "${formatCycles(detail.cycles5h)}×",
+                        stringResource(R.string.an_daily_avg_5h) to pct(detail.avg5hPerCoveredDay)
                     )
+                    StatRow(
+                        stringResource(R.string.an_depl_5h) to "${detail.depletions5h}×",
+                        stringResource(R.string.an_depl_wk) to "${detail.depletionsWk}×",
+                        alertFirst = detail.depletions5h > 0,
+                        alertSecond = detail.depletionsWk > 0
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    HorizontalDivider(color = InkLine)
+                }
+
+                item {
+                    val maxDayVal = detail.daily.maxOrNull()?.takeIf { it > 0.0 }
+                    Section(stringResource(R.string.an_daily), maxDayVal?.let { "MAX ${pct(it)}" })
+                    DotColumns(
+                        values = detail.daily,
+                        rows = 6,
+                        highlight = null,
+                        last = true,
+                        alertIndices = detail.depletionDayIndices
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    AxisLabels(listOf("-${days - 1}D", "TODAY"))
+                    Spacer(Modifier.height(16.dp))
+                    HorizontalDivider(color = InkLine)
+                }
+
+                item {
+                    val peakCaption = when {
+                        detail.peakWeekday != null && detail.peakHour != null ->
+                            String.format(
+                                Locale.US,
+                                "PEAK %s · %02d–%02d",
+                                WEEKDAYS[detail.peakWeekday],
+                                detail.peakHour,
+                                (detail.peakHour + 1) % 24
+                            )
+                        detail.peakHour != null ->
+                            String.format(Locale.US, "PEAK %02d–%02d", detail.peakHour, (detail.peakHour + 1) % 24)
+                        else -> null
+                    }
+                    Section(stringResource(R.string.an_by_hour), peakCaption)
+                    DotColumns(values = detail.byHour, rows = 6, highlight = detail.peakHour)
+                    Spacer(Modifier.height(4.dp))
+                    AxisLabels(listOf("00", "06", "12", "18", "24"))
+                    Spacer(Modifier.height(16.dp))
+                }
+
+                if (detail.recentDepletions.isNotEmpty()) {
+                    item {
+                        HorizontalDivider(color = InkLine)
+                        Section(stringResource(R.string.an_depl_log), "${detail.recentDepletions.size}×")
+                        detail.recentDepletions.take(5).forEach { ev ->
+                            val dt = Instant.ofEpochMilli(ev.epochMs).atZone(zone)
+                            val whenText = String.format(
+                                Locale.US,
+                                "%02d/%02d %s · %02d:%02d",
+                                dt.monthValue,
+                                dt.dayOfMonth,
+                                WEEKDAYS[dt.dayOfWeek.value - 1],
+                                dt.hour,
+                                dt.minute
+                            )
+                            val kindLabel = stringResource(
+                                if (ev.kind == WindowKind.WEEKLY) R.string.an_depl_event_wk else R.string.an_depl_event_5h
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Mono(kindLabel, color = Alert, bold = true, size = 10.sp, modifier = Modifier.weight(1f))
+                                Mono(whenText, color = FgMuted, size = 10.sp)
+                            }
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            // The one explanatory line in the app: the forecast label is easy to misread without it.
-            Text(
-                text = stringResource(R.string.an_eta_legend),
-                color = FgMuted,
-                fontFamily = MonoFont,
-                fontSize = 10.sp,
-                lineHeight = 15.sp
+        }
+    }
+}
+
+@Composable
+private fun ServicePaceRow(
+    ov: ServiceOverview,
+    selected: Boolean,
+    settings: AppSettings,
+    nowMs: Long,
+    onClick: () -> Unit
+) {
+    val (verdictLabel, verdictColor) = paceBadge(ov, settings, nowMs)
+    val barWin = ov.w7d ?: ov.w5h
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Mono(
+                text = if (selected) "● ${ov.seriesKey}" else ov.seriesKey,
+                bold = true,
+                size = 12.sp,
+                color = if (ov.isAlert) Alert else Fg,
+                modifier = Modifier.weight(1f)
+            )
+            Mono(
+                text = verdictLabel,
+                color = verdictColor,
+                bold = ov.isAlert || ov.verdict == WeeklyPaceVerdict.ON_TRACK,
+                size = 11.sp
+            )
+        }
+        if (barWin != null) {
+            DotBar(
+                progress = barWin.fillFraction(settings),
+                fill = if (ov.isAlert || barWin.isLow(settings)) Alert else if (selected) Fg else FgDim,
+                marker = if (ov.w7d != null) ov.paceInfo?.markerFraction(settings.displayMetricMode) else null
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val leftMeta = ov.w7d?.let { TimeFormatter.formatWeekly(it.shown(settings), it, nowMs) }
+                ?: ov.w5h?.let { "5H ${it.shown(settings)} ${TimeFormatter.formatWindowReset(it, nowMs)}".trim() }
+                ?: stringResource(R.string.state_none)
+            Mono(leftMeta, color = FgMuted, size = 10.sp)
+            Spacer(Modifier.weight(1f))
+            Mono(stringResource(R.string.an_cycles_meta, formatCycles(ov.cycles5h)), color = FgMuted, size = 10.sp)
+            Spacer(Modifier.width(8.dp))
+            Mono(
+                text = if (ov.totalDepletions > 0) {
+                    stringResource(R.string.an_depl_meta_alert, ov.totalDepletions)
+                } else {
+                    stringResource(R.string.an_depl_meta, 0)
+                },
+                color = if (ov.totalDepletions > 0) Alert else FgMuted,
+                bold = ov.totalDepletions > 0,
+                size = 10.sp
             )
         }
     }
 }
+
+@Composable
+private fun paceBadge(ov: ServiceOverview, settings: AppSettings, nowMs: Long): Pair<String, Color> =
+    when (ov.verdict) {
+        WeeklyPaceVerdict.DEPLETED -> stringResource(R.string.an_pace_depleted) to Alert
+        WeeklyPaceVerdict.OVER_PACE -> {
+            val delta = ov.paceDeltaPctPoints ?: 0
+            val label = if (delta > 0) {
+                stringResource(R.string.an_pace_over_delta, delta)
+            } else {
+                stringResource(R.string.an_pace_over_high, ov.w7d?.shown(settings) ?: 0)
+            }
+            label to Alert
+        }
+        WeeklyPaceVerdict.ON_TRACK ->
+            stringResource(R.string.an_pace_on_track, formatSignedPctPoints(ov.paceDeltaPctPoints ?: 0)) to Fg
+        WeeklyPaceVerdict.HEADROOM ->
+            stringResource(R.string.an_pace_headroom, ov.paceDeltaPctPoints ?: 0) to FgMuted
+        WeeklyPaceVerdict.UNKNOWN -> {
+            val label = ov.w7d?.let { TimeFormatter.formatWeekly(it.shown(settings), it, nowMs) }
+                ?: ov.w5h?.let { "5H ${it.shown(settings)}%" }
+                ?: stringResource(R.string.state_none)
+            label to FgMuted
+        }
+    }
 
 @Composable
 private fun Section(title: String, right: String?) {
@@ -278,7 +376,14 @@ private fun StatCell(label: String, value: String, alert: Boolean, modifier: Mod
 
 /** Exactly one dot column per value (24 hours, N days), lit bottom-up relative to the max. */
 @Composable
-private fun DotColumns(values: DoubleArray, rows: Int, highlight: Int?, last: Boolean = false, pitch: Dp = 7.dp) {
+private fun DotColumns(
+    values: DoubleArray,
+    rows: Int,
+    highlight: Int?,
+    last: Boolean = false,
+    alertIndices: Set<Int> = emptySet(),
+    pitch: Dp = 7.dp
+) {
     val max = values.maxOrNull()?.takeIf { it > 0.0 } ?: 1.0
     Canvas(modifier = Modifier.fillMaxWidth().height(pitch * rows)) {
         val n = values.size.coerceAtLeast(1)
@@ -286,8 +391,14 @@ private fun DotColumns(values: DoubleArray, rows: Int, highlight: Int?, last: Bo
         val step = pitch.toPx()
         val radius = minOf(step, colW) * 0.3f
         for (c in 0 until n) {
-            val lit = if (values[c] > 0.0) ((values[c] / max) * rows).roundToInt().coerceIn(1, rows) else 0
+            val isAlertDay = c in alertIndices
+            val lit = when {
+                values[c] > 0.0 -> ((values[c] / max) * rows).roundToInt().coerceIn(1, rows)
+                isAlertDay -> 1
+                else -> 0
+            }
             val on = when {
+                isAlertDay -> Alert
                 c == highlight -> Fg
                 last && c == n - 1 -> Fg
                 else -> FgDim
@@ -298,33 +409,6 @@ private fun DotColumns(values: DoubleArray, rows: Int, highlight: Int?, last: Bo
                     radius = radius,
                     center = Offset(colW * c + colW / 2f, size.height - (step * r + step / 2f))
                 )
-            }
-        }
-    }
-}
-
-/** 7 × 24 dot matrix; brightness steps with usage (4 levels, relative to the busiest cell). */
-@Composable
-private fun Heatmap(heat: Array<DoubleArray>) {
-    val max = heat.maxOf { row -> row.maxOrNull() ?: 0.0 }.takeIf { it > 0.0 } ?: 1.0
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        heat.forEachIndexed { wd, row ->
-            Row {
-                Mono(WEEKDAYS[wd], color = FgMuted, size = 9.sp, spacing = 0.sp, modifier = Modifier.width(18.dp))
-                Canvas(modifier = Modifier.weight(1f).height(9.dp)) {
-                    val colW = size.width / 24f
-                    val radius = minOf(colW, size.height) * 0.36f
-                    for (h in 0 until 24) {
-                        val f = row[h] / max
-                        val c = when {
-                            row[h] <= 0.0 -> InkTrack
-                            f < 0.25 -> DotMid
-                            f < 0.6 -> FgDim
-                            else -> Fg
-                        }
-                        drawCircle(c, radius, Offset(colW * h + colW / 2f, size.height / 2f))
-                    }
-                }
             }
         }
     }
@@ -345,10 +429,9 @@ private fun shortSeries(key: String): String = when (key) {
     else -> key
 }
 
-/** Minutes → "42H10" / "0H35". */
-private fun durationLabel(minutes: Double): String {
-    val m = floor(minutes).toLong().coerceAtLeast(0L)
-    return String.format(Locale.US, "%dH%02d", m / 60L, m % 60L)
-}
+private fun formatCycles(cycles: Double): String = String.format(Locale.US, "%.1f", cycles)
+
+private fun formatSignedPctPoints(delta: Int): String =
+    if (delta > 0) "+${delta}%p" else "${delta}%p"
 
 private fun pct(v: Double): String = "${v.roundToInt()}%"

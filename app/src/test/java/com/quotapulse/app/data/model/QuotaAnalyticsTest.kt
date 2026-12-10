@@ -216,4 +216,139 @@ class QuotaAnalyticsTest {
     fun formatUsageEtaShort_isCompact() {
         assertEquals("1H20 소진", TimeFormatter.formatUsageEtaShort(80 * min))
     }
+
+    @Test
+    fun computeServiceOverviews_excludesUnconfiguredAndComputesWeeklyVerdicts() {
+        val zone = java.time.ZoneOffset.UTC
+        val dayMs = 86_400_000L
+        val now = 1_700_000_000_000L
+        val weekMs = 7L * dayMs
+        val hourEpoch = now / 3_600_000L
+
+        // 50% of weekly elapsed (3.5 days left)
+        val halfWeekReset = now + weekMs / 2
+        val snapshot = QuotaSnapshot(
+            providers = mapOf(
+                ProviderId.CODEX to ProviderQuota(
+                    provider = ProviderId.CODEX,
+                    status = ProviderStatus.OK,
+                    windows = listOf(
+                        QuotaWindow("g5", "5H", kind = WindowKind.FIVE_HOUR, usedPercent = 20.0, resetsAtEpochMs = now + 2 * 3_600_000L),
+                        // 25% used vs 50% elapsed -> -25%p HEADROOM
+                        QuotaWindow("g7", "WK", kind = WindowKind.WEEKLY, usedPercent = 25.0, resetsAtEpochMs = halfWeekReset)
+                    )
+                ),
+                ProviderId.CLAUDE to ProviderQuota(
+                    provider = ProviderId.CLAUDE,
+                    status = ProviderStatus.OK,
+                    windows = listOf(
+                        QuotaWindow("c5", "5H", kind = WindowKind.FIVE_HOUR, usedPercent = 40.0, resetsAtEpochMs = now + 2 * 3_600_000L),
+                        // 66% used vs 50% elapsed -> +16%p OVER_PACE
+                        QuotaWindow("c7", "WK", kind = WindowKind.WEEKLY, usedPercent = 66.0, resetsAtEpochMs = halfWeekReset)
+                    )
+                ),
+                ProviderId.ANTIGRAVITY to ProviderQuota(
+                    provider = ProviderId.ANTIGRAVITY,
+                    status = ProviderStatus.NOT_CONFIGURED
+                )
+            )
+        )
+
+        val log = UsageLog(
+            series = mapOf(
+                UsageLog.GPT to listOf(UsageBucket(hourEpoch - 1, used5h = 120.0, usedWk = 15.0, activeMin = 30.0)),
+                UsageLog.CLAUDE to listOf(UsageBucket(hourEpoch - 1, used5h = 340.0, usedWk = 40.0, activeMin = 45.0))
+            ),
+            depletions = mapOf(
+                "${UsageLog.CLAUDE}:5H" to listOf(now - 2 * 3_600_000L, now - dayMs)
+            ),
+            firstSampleMs = now - 5 * dayMs
+        )
+
+        val overviews = computeServiceOverviews(snapshot, log, splitAntigravity = true, days = 7, nowMs = now, zone = zone)
+        // AGY is NOT_CONFIGURED and has no log data -> excluded (both GEMINI & AGY C/GPT excluded)
+        assertEquals(listOf(UsageLog.GPT, UsageLog.CLAUDE), overviews.map { it.seriesKey })
+
+        val gptOv = overviews[0]
+        assertEquals(WeeklyPaceVerdict.HEADROOM, gptOv.verdict)
+        assertEquals(-25, gptOv.paceDeltaPctPoints)
+        assertEquals(1.2, gptOv.cycles5h, 0.01)
+        assertEquals(0, gptOv.totalDepletions)
+
+        val claudeOv = overviews[1]
+        assertEquals(WeeklyPaceVerdict.OVER_PACE, claudeOv.verdict)
+        assertEquals(16, claudeOv.paceDeltaPctPoints)
+        assertEquals(3.4, claudeOv.cycles5h, 0.01)
+        assertEquals(2, claudeOv.totalDepletions)
+        assertTrue(claudeOv.isAlert)
+
+        // When weekly hits 0% remaining (100% used), verdict is DEPLETED and splitAntigravity=false hides AGY C/GPT
+        val depletedSnap = snapshot.copy(
+            providers = snapshot.providers + (
+                ProviderId.ANTIGRAVITY to ProviderQuota(
+                    provider = ProviderId.ANTIGRAVITY,
+                    status = ProviderStatus.OK,
+                    windows = listOf(
+                        QuotaWindow("gem_5h", "5H", group = "Gemini", kind = WindowKind.FIVE_HOUR, usedPercent = 10.0, resetsAtEpochMs = now + 3_600_000L),
+                        QuotaWindow("gem_wk", "WK", group = "Gemini", kind = WindowKind.WEEKLY, usedPercent = 100.0, resetsAtEpochMs = halfWeekReset),
+                        QuotaWindow("cgpt_5h", "5H", group = "Claude/GPT", kind = WindowKind.FIVE_HOUR, usedPercent = 50.0, resetsAtEpochMs = now + 3_600_000L),
+                        QuotaWindow("cgpt_wk", "WK", group = "Claude/GPT", kind = WindowKind.WEEKLY, usedPercent = 52.0, resetsAtEpochMs = halfWeekReset)
+                    )
+                )
+            )
+        )
+        val splitOff = computeServiceOverviews(depletedSnap, log, splitAntigravity = false, days = 7, nowMs = now, zone = zone)
+        assertEquals(listOf(UsageLog.GPT, UsageLog.CLAUDE, UsageLog.GEMINI), splitOff.map { it.seriesKey })
+        assertEquals(WeeklyPaceVerdict.DEPLETED, splitOff.last().verdict)
+
+        val splitOn = computeServiceOverviews(depletedSnap, log, splitAntigravity = true, days = 7, nowMs = now, zone = zone)
+        assertEquals(listOf(UsageLog.GPT, UsageLog.CLAUDE, UsageLog.GEMINI, UsageLog.AGY_CGPT), splitOn.map { it.seriesKey })
+        assertEquals(WeeklyPaceVerdict.DEPLETED, splitOn[2].verdict)
+        assertEquals(WeeklyPaceVerdict.ON_TRACK, splitOn[3].verdict)
+    }
+
+    @Test
+    fun usageAnalysis_singleServiceIsolatesCyclesAndDepletionEventsNewestFirst() {
+        val zone = java.time.ZoneOffset.UTC
+        val dayMs = 86_400_000L
+        val hourMs = 3_600_000L
+        // Anchor at 12:00 UTC so -2 days and today are cleanly separated
+        val now = (1_700_000_000_000L / dayMs) * dayMs + 12 * hourMs
+        val nowHour = now / hourMs
+
+        val olderDepl = now - 3 * dayMs + 2 * hourMs
+        val newerDepl = now - 2 * hourMs
+        val outsideRangeDepl = now - 10 * dayMs
+        val gptDepl = now - 1 * hourMs
+
+        val log = UsageLog(
+            series = mapOf(
+                UsageLog.CLAUDE to listOf(
+                    UsageBucket(nowHour - 49, used5h = 100.0, usedWk = 15.0, activeMin = 30.0),
+                    UsageBucket(nowHour - 1, used5h = 250.0, usedWk = 30.0, activeMin = 50.0)
+                ),
+                UsageLog.GPT to listOf(
+                    UsageBucket(nowHour - 1, used5h = 999.0, usedWk = 80.0, activeMin = 60.0)
+                )
+            ),
+            depletions = mapOf(
+                "${UsageLog.CLAUDE}:5H" to listOf(outsideRangeDepl, olderDepl),
+                "${UsageLog.CLAUDE}:WK" to listOf(newerDepl),
+                "${UsageLog.GPT}:5H" to listOf(gptDepl)
+            ),
+            firstSampleMs = now - 4 * dayMs // 5 covered days (day -4..today)
+        )
+
+        val a = UsageAnalysis.compute(log, UsageLog.CLAUDE, days = 7, metric = UsageAnalysis.Companion.Metric.USAGE, nowMs = now, zone = zone)
+        assertEquals(5, a.coveredDays)
+        assertEquals(350.0, a.total5h, 0.01) // ignores GPT's 999%
+        assertEquals(3.5, a.cycles5h, 0.01)
+        assertEquals(70.0, a.avg5hPerCoveredDay, 0.01) // 350 / 5 covered days
+        assertEquals(1, a.depletions5h)
+        assertEquals(1, a.depletionsWk)
+        assertEquals(setOf(3, 6), a.depletionDayIndices) // -3D = idx 3, today = idx 6
+        assertEquals(2, a.recentDepletions.size)
+        assertEquals(DepletionEvent(UsageLog.CLAUDE, WindowKind.WEEKLY, newerDepl), a.recentDepletions[0])
+        assertEquals(DepletionEvent(UsageLog.CLAUDE, WindowKind.FIVE_HOUR, olderDepl), a.recentDepletions[1])
+    }
 }

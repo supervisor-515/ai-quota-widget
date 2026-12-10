@@ -27,12 +27,12 @@ import com.quotapulse.app.QuotaPulseApp
 import com.quotapulse.app.R
 import com.quotapulse.app.data.model.DisplayMetricMode
 import com.quotapulse.app.data.model.ProviderId
-import com.quotapulse.app.data.model.QuotaAnalytics
-import com.quotapulse.app.data.model.staleSinceMs
-import com.quotapulse.app.data.model.QuotaHistoryPoint
+import com.quotapulse.app.data.model.ProviderStatus
 import com.quotapulse.app.data.model.QuotaSnapshot
+import com.quotapulse.app.data.model.QuotaWindow
 import com.quotapulse.app.data.model.TimeFormatter
 import com.quotapulse.app.data.model.WindowKind
+import com.quotapulse.app.data.model.staleSinceMs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -353,28 +353,21 @@ class ViveCodingService : Service() {
         fun fmtNum(w: com.quotapulse.app.data.model.QuotaWindow?): String =
             w?.displayPercent(mode)?.roundToInt()?.toString() ?: "--"
 
-        val history = (application as QuotaPulseApp).store.loadHistory()
-        val etas = mutableListOf<Pair<String, com.quotapulse.app.data.model.UsageEta>>()
-
         fun fmtLine(
             name: String,
             provider: ProviderId,
-            w5: com.quotapulse.app.data.model.QuotaWindow?,
-            w7: com.quotapulse.app.data.model.QuotaWindow?
+            w5: QuotaWindow?,
+            w7: QuotaWindow?
         ): String {
             val q = snapshot[provider]
             val stale = q.staleSinceMs(now, intervalMinutes)
             if (stale != null) {
-                // Stale: no forecast on old data, show its age instead.
                 return listOf("$name ${fmtNum(w5)}", "● ${TimeFormatter.formatAgo(stale, now)}")
                     .joinToString(" · ")
             }
-            val eta = QuotaAnalytics.usageEta(provider, w5, w7, history, now)
-            eta?.let { etas.add(name to it) }
             val reset = w5?.let { TimeFormatter.formatWindowReset(it, now) }.orEmpty()
             val wk = w7?.let { TimeFormatter.formatWeekly(it.displayPercent(mode).roundToInt(), it, now) }.orEmpty()
-            val etaText = eta?.let { TimeFormatter.formatUsageEta(it) }.orEmpty()
-            return listOf("$name ${fmtNum(w5)}", etaText, reset, wk).filter { it.isNotBlank() }.joinToString(" · ")
+            return listOf("$name ${fmtNum(w5)}", reset, wk).filter { it.isNotBlank() }.joinToString(" · ")
         }
 
         val gpt5w = gptQ.windowFor(WindowKind.FIVE_HOUR)
@@ -441,21 +434,28 @@ class ViveCodingService : Service() {
             pausedForScreenOff -> "$clock · SLEEP"
             else -> clock
         }
-        val title = getString(R.string.notif_vive_title, clockLabel)
+        val fallbackTitle = getString(R.string.notif_vive_title, clockLabel)
+        val title = formatNowBarTitle(
+            snapshot = snapshot,
+            mode = mode,
+            splitAntigravity = splitAntigravity,
+            fallbackTitle = fallbackTitle,
+            nowEpochMs = now
+        )
         val lastSync = snapshot.lastSyncedEpochMs
-        val subText = if (syncing) "SYNC…" else "SYNC ${TimeFormatter.formatClockTime(lastSync)}"
-        val soonest = etas.minByOrNull { it.second.ms }
-        val summaryBody = getString(R.string.notif_vive_body, gpt5, claude5, gem5).let { body ->
-            if (soonest == null) body else "${soonest.first} ${TimeFormatter.formatUsageEta(soonest.second)} · $body"
+        val subText = when {
+            syncing -> "VIBE $clock · SYNC…"
+            pausedForScreenOff -> "VIBE $clock · SLEEP"
+            else -> "VIBE $clock · SYNC ${TimeFormatter.formatClockTime(lastSync)}"
         }
+        val summaryBody = getString(R.string.notif_vive_body, gpt5, claude5, gem5)
 
         if (Build.VERSION.SDK_INT >= 36) {
             val shortChipText = formatShortCriticalText(
                 snapshot = snapshot,
                 mode = mode,
                 splitAntigravity = splitAntigravity,
-                nowEpochMs = now,
-                history = history
+                nowEpochMs = now
             )
             return buildPromotedLiveNotification(
                 title = title,
@@ -494,7 +494,7 @@ class ViveCodingService : Service() {
      * - Ongoing (FLAG_ONGOING_EVENT), non-colorized, non-group-summary, non-empty contentTitle
      * - Channel importance LOW (!= IMPORTANCE_MIN)
      * - Requests promotion via EXTRA_REQUEST_PROMOTED_ONGOING ("android.requestPromotedOngoing")
-     * - Displays lowest 5h quota in setShortCriticalText() (<= 6 chars)
+     * - Displays lowest usable 5h quota in setShortCriticalText() (<= 6 chars) and contentTitle
      */
     @RequiresApi(36)
     private fun buildPromotedLiveNotification(
@@ -560,64 +560,125 @@ class ViveCodingService : Service() {
         private val _endsAtEpochMs = MutableStateFlow(0L)
         val endsAtEpochMs: StateFlow<Long> = _endsAtEpochMs.asStateFlow()
 
+        data class NowBarTarget(
+            val chipCode: String,
+            val titleName: String,
+            val status: ProviderStatus,
+            val w5h: QuotaWindow,
+            val w7d: QuotaWindow?
+        ) {
+            val isExhausted: Boolean
+                get() = w5h.remainingPercent.roundToInt() <= 0 ||
+                    (w7d != null && w7d.remainingPercent.roundToInt() <= 0)
+
+            fun effectivePercent(mode: DisplayMetricMode): Int =
+                if (isExhausted) {
+                    when (mode) {
+                        DisplayMetricMode.REMAINING -> 0
+                        DisplayMetricMode.USED -> 100
+                    }
+                } else {
+                    w5h.displayPercent(mode).roundToInt().coerceIn(0, 100)
+                }
+        }
+
         /**
-         * Formats the shortest, most urgent 5h quota summary for the Android 16 Live Update / Now Bar chip.
-         * Always picks the window with the lowest remaining 5h percentage and keeps text <= 6 chars
+         * Picks the active service with the lowest non-exhausted 5h remaining quota.
+         * Any service with 0% remaining on either its 5h or weekly window is skipped automatically
+         * unless every configured service is exhausted.
+         */
+        fun pickNowBarTarget(
+            snapshot: QuotaSnapshot,
+            splitAntigravity: Boolean = true,
+            nowEpochMs: Long = System.currentTimeMillis()
+        ): NowBarTarget? {
+            val gptQ = snapshot[ProviderId.CODEX].withAutoResetApplied(nowEpochMs)
+            val claudeQ = snapshot[ProviderId.CLAUDE].withAutoResetApplied(nowEpochMs)
+            val agyQ = snapshot[ProviderId.ANTIGRAVITY].withAutoResetApplied(nowEpochMs)
+
+            fun isActive(status: ProviderStatus) = status == ProviderStatus.OK || status == ProviderStatus.STALE
+
+            val candidates = buildList {
+                if (isActive(gptQ.status)) {
+                    gptQ.windowFor(WindowKind.FIVE_HOUR)?.let { w5 ->
+                        add(NowBarTarget("G", "GPT", gptQ.status, w5, gptQ.windowFor(WindowKind.WEEKLY)))
+                    }
+                }
+                if (isActive(claudeQ.status)) {
+                    claudeQ.windowFor(WindowKind.FIVE_HOUR)?.let { w5 ->
+                        add(NowBarTarget("C", "CLAUDE", claudeQ.status, w5, claudeQ.windowFor(WindowKind.WEEKLY)))
+                    }
+                }
+                if (isActive(agyQ.status)) {
+                    if (splitAntigravity) {
+                        val hasCgpt = agyQ.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT") != null ||
+                            agyQ.windowFor(WindowKind.WEEKLY, "Claude/GPT") != null
+                        val gem5 = agyQ.windowFor(WindowKind.FIVE_HOUR, "Gemini")
+                            ?: agyQ.windowFor(WindowKind.FIVE_HOUR).takeIf { !hasCgpt }
+                        val gem7 = agyQ.windowFor(WindowKind.WEEKLY, "Gemini")
+                            ?: agyQ.windowFor(WindowKind.WEEKLY).takeIf { !hasCgpt }
+                        if (gem5 != null) {
+                            add(NowBarTarget("GM", "GEMINI", agyQ.status, gem5, gem7))
+                        }
+                        agyQ.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT")?.let { cgpt5 ->
+                            add(
+                                NowBarTarget(
+                                    chipCode = "AG",
+                                    titleName = "AGY C/GPT",
+                                    status = agyQ.status,
+                                    w5h = cgpt5,
+                                    w7d = agyQ.windowFor(WindowKind.WEEKLY, "Claude/GPT")
+                                )
+                            )
+                        }
+                    } else {
+                        agyQ.windowFor(WindowKind.FIVE_HOUR)?.let { agy5 ->
+                            add(NowBarTarget("GM", "GEMINI", agyQ.status, agy5, agyQ.windowFor(WindowKind.WEEKLY)))
+                        }
+                    }
+                }
+            }
+
+            if (candidates.isEmpty()) return null
+            val usable = candidates.filterNot { it.isExhausted }
+            if (usable.isNotEmpty()) {
+                return usable.filter { it.status == ProviderStatus.OK }.ifEmpty { usable }
+                    .minByOrNull { it.w5h.remainingPercent }
+            }
+            return candidates.filter { it.status == ProviderStatus.OK }.ifEmpty { candidates }
+                .minByOrNull { it.w5h.remainingPercent }
+        }
+
+        /**
+         * Formats the shortest, most urgent usable 5h quota summary for the Android 16 Live Update / Now Bar chip.
+         * Skips exhausted (0% 5h or weekly) services and keeps text <= 6 chars
          * (e.g. "C 42%", "G 85%", "GM 72%", "GM100%", or "VIBE" when no data exists).
-         * When a usage-time depletion forecast exists it wins: "C 1H20", "GM0H45".
          */
         fun formatShortCriticalText(
             snapshot: QuotaSnapshot,
             mode: DisplayMetricMode = DisplayMetricMode.REMAINING,
             splitAntigravity: Boolean = true,
-            nowEpochMs: Long = System.currentTimeMillis(),
-            history: Map<String, List<QuotaHistoryPoint>> = emptyMap()
+            nowEpochMs: Long = System.currentTimeMillis()
         ): String {
-            val gptQ = snapshot[ProviderId.CODEX].withAutoResetApplied(nowEpochMs)
-            val claudeQ = snapshot[ProviderId.CLAUDE].withAutoResetApplied(nowEpochMs)
-            val agyQ = snapshot[ProviderId.ANTIGRAVITY].withAutoResetApplied(nowEpochMs)
+            val target = pickNowBarTarget(snapshot, splitAntigravity, nowEpochMs) ?: return "VIBE"
+            val pct = target.effectivePercent(mode)
+            val spaced = "${target.chipCode} $pct%"
+            return if (spaced.length <= MAX_SHORT_CRITICAL_TEXT_LEN) spaced else "${target.chipCode}$pct%"
+        }
 
-            val candidates = buildList {
-                gptQ.windowFor(WindowKind.FIVE_HOUR)?.let { add("G" to it) }
-                claudeQ.windowFor(WindowKind.FIVE_HOUR)?.let { add("C" to it) }
-                if (splitAntigravity) {
-                    val gemWindow = agyQ.windowFor(WindowKind.FIVE_HOUR, "Gemini")
-                        ?: agyQ.windowFor(WindowKind.FIVE_HOUR).takeIf { agyQ.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT") == null }
-                    gemWindow?.let { add("GM" to it) }
-                    agyQ.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT")?.let { add("AG" to it) }
-                } else {
-                    agyQ.windowFor(WindowKind.FIVE_HOUR)?.let { add("GM" to it) }
-                }
-            }
-
-            // Usage-time forecast first: the service that runs out soonest while in use ("C 1H20").
-            val etaCandidates = buildList {
-                fun add(code: String, q: com.quotapulse.app.data.model.ProviderQuota, group: String?) {
-                    val w5 = q.windowFor(WindowKind.FIVE_HOUR, group)
-                    val w7 = q.windowFor(WindowKind.WEEKLY, group)
-                    if (w5 == null && w7 == null) return
-                    QuotaAnalytics.usageEtaMs(q.provider, w5, w7, history, nowEpochMs)?.let { add(code to it) }
-                }
-                add("G", gptQ, null)
-                add("C", claudeQ, null)
-                if (splitAntigravity) {
-                    add("GM", agyQ, "Gemini")
-                    add("AG", agyQ, "Claude/GPT")
-                } else {
-                    add("GM", agyQ, null)
-                }
-            }
-            etaCandidates.minByOrNull { it.second }?.let { (code, eta) ->
-                val dur = TimeFormatter.formatDurationShort(eta)
-                val spaced = "$code $dur"
-                return if (spaced.length <= MAX_SHORT_CRITICAL_TEXT_LEN) spaced else "$code$dur"
-            }
-
-            val lowest = candidates.minByOrNull { (_, w) -> w.remainingPercent } ?: return "VIBE"
-            val (code, window) = lowest
-            val pct = window.displayPercent(mode).roundToInt().coerceIn(0, 100)
-            val spaced = "$code $pct%"
-            return if (spaced.length <= MAX_SHORT_CRITICAL_TEXT_LEN) spaced else "$code$pct%"
+        /**
+         * Formats the collapsed Now Bar pill / notification title ("CLAUDE 42%", "GPT 62%", etc.).
+         */
+        fun formatNowBarTitle(
+            snapshot: QuotaSnapshot,
+            mode: DisplayMetricMode = DisplayMetricMode.REMAINING,
+            splitAntigravity: Boolean = true,
+            fallbackTitle: String = "VIBE",
+            nowEpochMs: Long = System.currentTimeMillis()
+        ): String {
+            val target = pickNowBarTarget(snapshot, splitAntigravity, nowEpochMs) ?: return fallbackTitle
+            val pct = target.effectivePercent(mode)
+            return "${target.titleName} $pct%"
         }
 
         fun isLiveUpdatesSupported(): Boolean = Build.VERSION.SDK_INT >= 36
