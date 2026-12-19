@@ -252,6 +252,50 @@ class QuotaParsersTest {
     }
 
     @Test
+    fun parseAntigravityWebPageText_handlesOrchestratorSectionAboveQuota() {
+        val pageText = """
+            Back
+            Models & Usage
+            Manage your model quota and credits.
+            Plan
+            Your plan: Google AI Pro
+            You can upgrade to a Google AI Ultra plan to receive higher rate limits.
+            Upgrade to AI Ultra
+            Orchestrator Settings
+            Choose the models Orchestrator uses. A larger, smarter orchestrator model with a faster, cheaper executor gives high quality for fewer tokens.
+            Orchestrator Model
+            Plans the work, makes design decisions, and reviews the result. Pick a top-tier model. You can also pick one per conversation from the Orchestrator row in the model menu.
+            Gemini Neon High
+            Executor Model
+            Carries out the plan: searches, edits, builds, and tests. Pick a faster, cheaper model.
+            Gemini Helium High
+            Gemini Models
+            Weekly Limit Remaining
+            You have used some of your weekly limit, it will fully refresh in 10 hours, 18 minutes.
+            4%
+            Five Hour Limit Remaining
+            100%
+            Claude and GPT models
+            Weekly Limit Remaining
+            100%
+            Five Hour Limit Remaining
+            100%
+        """.trimIndent()
+
+        val now = 1_790_000_000_000L
+        val quota = QuotaParsers.parseAntigravityWebPageText(pageText, nowEpochMs = now)
+        assertNotNull(quota)
+        assertEquals("Google AI Pro", quota!!.planLabel)
+        assertEquals(4, quota.windows.size)
+        val gem7d = quota.windowFor(WindowKind.WEEKLY, "Gemini")!!
+        assertEquals(4.0, gem7d.remainingPercent, 0.01)
+        assertEquals(now + (10L * 60 + 18L) * 60_000L, gem7d.resetsAtEpochMs)
+        assertEquals(100.0, quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!.remainingPercent, 0.01)
+        assertEquals(100.0, quota.windowFor(WindowKind.WEEKLY, "Claude/GPT")!!.remainingPercent, 0.01)
+        assertEquals(100.0, quota.windowFor(WindowKind.FIVE_HOUR, "Claude/GPT")!!.remainingPercent, 0.01)
+    }
+
+    @Test
     fun parseAntigravityWebPageText_capturesResetWhenPercentAppearsBeforeDescription() {
         val pageText = """
             Gemini Models

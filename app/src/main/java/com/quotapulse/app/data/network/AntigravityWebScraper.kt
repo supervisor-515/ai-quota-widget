@@ -91,8 +91,12 @@ class AntigravityWebScraper(private val context: Context) {
                     settings.databaseEnabled = true
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     settings.userAgentString = buildChromeUserAgent(settings.userAgentString)
-                    // Give virtual layout dimensions so responsive UI renders Models panel
-                    layout(0, 0, 1080, 1920)
+                    // Tall virtual viewport: the quota rows now sit below the Orchestrator section.
+                    measure(
+                        android.view.View.MeasureSpec.makeMeasureSpec(VIEW_W, android.view.View.MeasureSpec.EXACTLY),
+                        android.view.View.MeasureSpec.makeMeasureSpec(VIEW_H, android.view.View.MeasureSpec.EXACTLY)
+                    )
+                    layout(0, 0, VIEW_W, VIEW_H)
                 }
                 webView = wv
 
@@ -122,6 +126,7 @@ class AntigravityWebScraper(private val context: Context) {
                             return
                         }
 
+                        wv.evaluateJavascript(SCROLL_TO_BOTTOM_JS, null)
                         wv.evaluateJavascript(EXTRACT_MODELS_TEXT_JS) { raw ->
                             if (finished) return@evaluateJavascript
                             val text = decodeJsString(raw)
@@ -219,6 +224,24 @@ class AntigravityWebScraper(private val context: Context) {
         const val LOGIN_URL =
             "https://accounts.google.com/ServiceLogin?passive=1209600&continue=https%3A%2F%2Fantigravity.google.com%2Fremote%3FsettingsOpen%3Dtrue%26settingsScreen%3DModels&followup=https%3A%2F%2Fantigravity.google.com%2Fremote%3FsettingsOpen%3Dtrue%26settingsScreen%3DModels"
 
+        private const val VIEW_W = 1080
+        private const val VIEW_H = 6000
+
+        /** Scrolls every scrollable container (settings sheet included) so lazily rendered rows mount. */
+        val SCROLL_TO_BOTTOM_JS = """
+            (function() {
+                try { window.scrollTo(0, document.body ? document.body.scrollHeight : 0); } catch (e) {}
+                var els = document.querySelectorAll('*');
+                for (var i = 0; i < els.length; i++) {
+                    var el = els[i];
+                    if (el.scrollHeight > el.clientHeight + 20) {
+                        try { el.scrollTop = el.scrollHeight; } catch (e) {}
+                    }
+                }
+                return 'ok';
+            })();
+        """.trimIndent()
+
         private const val FALLBACK_MOBILE_CHROME_UA =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36"
 
@@ -273,7 +296,23 @@ class AntigravityWebScraper(private val context: Context) {
                     }
                 }
                 collect(document);
-                return chunks.join('\n');
+                var joined = chunks.join('\n');
+                // Offscreen WebViews may never finish the sheet's open animation, leaving the quota
+                // rows out of innerText. Fall back to raw DOM text nodes (one per line).
+                if (!/limit remaining|한도/i.test(joined) && document.body) {
+                    var lines = [];
+                    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+                    var n;
+                    while ((n = walker.nextNode())) {
+                        var p = n.parentNode;
+                        var tag = p && p.nodeName ? p.nodeName.toUpperCase() : '';
+                        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+                        var t = (n.nodeValue || '').replace(/\s+/g, ' ').trim();
+                        if (t) lines.push(t);
+                    }
+                    joined = joined + '\n' + lines.join('\n');
+                }
+                return joined;
             })();
         """.trimIndent()
 
