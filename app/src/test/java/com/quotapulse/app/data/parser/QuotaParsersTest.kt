@@ -394,4 +394,146 @@ class QuotaParsersTest {
             cg5.resetsAtEpochMs
         )
     }
+
+    @Test
+    fun parseAntigravityWebPageText_handlesSplitPercentAndNarrowSpaces() {
+        val pageText = "Gemini Models\n" +
+            "Weekly Limit Remaining\n" +
+            "73\n%\n" +
+            "Refreshes at 5:30\u202FPM\n" +
+            "Five Hour Limit Remaining\n" +
+            "82\u00A0%\n" +
+            "Resets in 1\u00A0hour,\u202F20\u00A0minutes"
+
+        val zone = java.time.ZoneId.of("Asia/Seoul")
+        val now = java.time.ZonedDateTime.of(2026, 11, 29, 14, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val quota = QuotaParsers.parseAntigravityWebPageText(pageText, nowEpochMs = now, zoneId = zone)
+        assertNotNull(quota)
+
+        val g7 = quota!!.windowFor(WindowKind.WEEKLY, "Gemini")!!
+        val g5 = quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!
+        assertEquals(73.0, g7.remainingPercent, 0.01)
+        assertEquals(
+            java.time.ZonedDateTime.of(2026, 11, 29, 17, 30, 0, 0, zone).toInstant().toEpochMilli(),
+            g7.resetsAtEpochMs
+        )
+        assertEquals(82.0, g5.remainingPercent, 0.01)
+        assertEquals(now + 80L * 60_000L, g5.resetsAtEpochMs)
+    }
+
+    @Test
+    fun parseAntigravityWebPageText_handlesExpandedHeadingsAndUsedSemantics() {
+        val pageText = """
+            Orchestrator Settings
+            Orchestrator Model
+            Gemini Neon High
+            Executor Model
+            Gemini Helium High
+            Gemini Quota
+            Weekly usage
+            25%
+            5-hour quota
+            80%
+            Third-party models
+            Weekly Limit Remaining
+            60%
+        """.trimIndent()
+
+        val quota = QuotaParsers.parseAntigravityWebPageText(pageText)
+        assertNotNull(quota)
+        assertEquals(3, quota!!.windows.size)
+
+        val g7 = quota.windowFor(WindowKind.WEEKLY, "Gemini")!!
+        val g5 = quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!
+        val tp7 = quota.windowFor(WindowKind.WEEKLY, "Claude/GPT")!!
+
+        // "Weekly usage" contains "used"? No — only "used"/"사용됨" switches to used semantics.
+        assertEquals(75.0, g7.usedPercent, 0.01)
+        assertEquals(80.0, g5.remainingPercent, 0.01)
+        assertEquals(60.0, tp7.remainingPercent, 0.01)
+    }
+
+    @Test
+    fun parseAntigravityWebPageText_handlesUsedHeadingSemantics() {
+        val pageText = """
+            Gemini Models
+            Weekly Limit Used
+            30%
+            Five Hour Limit Remaining
+            90%
+        """.trimIndent()
+
+        val quota = QuotaParsers.parseAntigravityWebPageText(pageText)
+        assertNotNull(quota)
+        assertEquals(30.0, quota!!.windowFor(WindowKind.WEEKLY, "Gemini")!!.usedPercent, 0.01)
+        assertEquals(70.0, quota.windowFor(WindowKind.WEEKLY, "Gemini")!!.remainingPercent, 0.01)
+        assertEquals(10.0, quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!.usedPercent, 0.01)
+    }
+
+    @Test
+    fun parseAntigravityNetworkPayloads_parsesXssiGroupsAndBatchexecuteAndIgnoresNonQuota() {
+        val xssiPayload = ")]}'\n" + """
+            {
+              "planName": "Google AI Pro",
+              "groups": [
+                {
+                  "displayName": "Gemini Models",
+                  "buckets": [
+                    {
+                      "bucketId": "gemini_weekly",
+                      "displayName": "Weekly Limit",
+                      "remaining": { "remainingFraction": 0.4 },
+                      "resetTime": "2026-12-25T10:00:00Z"
+                    },
+                    {
+                      "bucketId": "gemini_5h",
+                      "displayName": "Five Hour Limit",
+                      "remainingFraction": 0.85,
+                      "resetTime": "2026-12-20T05:00:00Z"
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val nestedInner = """{"groups":[{"displayName":"Claude and GPT","buckets":[{"bucketId":"claude_weekly","displayName":"Weekly Limit","remainingFraction":0.7,"resetTime":"2026-12-26T00:00:00Z"}]}]}"""
+        val batchExecutePayload = ")]}'\n" + """[["wrb.fr","abc",${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer(), nestedInner)},null,null,null,"generic"]]"""
+        val nonQuotaPayload = """{"status":"ok","items":[{"id":1,"name":"hello"}]}"""
+
+        val payloadsJson = kotlinx.serialization.json.Json.encodeToString(
+            kotlinx.serialization.serializer(),
+            listOf(nonQuotaPayload, xssiPayload, batchExecutePayload)
+        )
+
+        val quota = QuotaParsers.parseAntigravityNetworkPayloads(payloadsJson)
+        assertNotNull(quota)
+        assertEquals("Google AI Pro", quota!!.planLabel)
+        assertEquals("agy-web", quota.sourceUsed)
+        assertEquals(3, quota.windows.size)
+
+        val g7 = quota.windowFor(WindowKind.WEEKLY, "Gemini")!!
+        val g5 = quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!
+        val c7 = quota.windowFor(WindowKind.WEEKLY, "Claude/GPT")!!
+        assertEquals(60.0, g7.usedPercent, 0.01)
+        assertEquals(40.0, g7.remainingPercent, 0.01)
+        assertNotNull(g7.resetsAtEpochMs)
+        assertEquals(15.0, g5.usedPercent, 0.01)
+        assertEquals(30.0, c7.usedPercent, 0.01)
+
+        val onlyNonQuota = kotlinx.serialization.json.Json.encodeToString(
+            kotlinx.serialization.serializer(),
+            listOf(nonQuotaPayload)
+        )
+        assertNull(QuotaParsers.parseAntigravityNetworkPayloads(onlyNonQuota))
+    }
+
+    @Test
+    fun decodeJsString_decodesUnicodeSpacesAnglesNewlinesAndKorean() {
+        val raw = "\"5:30\\u202FPM\\n\\u003Cdiv\\u003E\\u00A0\\uD55C\\uB3C4 73%\""
+        val decoded = com.quotapulse.app.data.network.AntigravityWebScraper.decodeJsString(raw)
+        assertEquals("5:30\u202FPM\n<div>\u00A0한도 73%", decoded)
+        assertEquals("", com.quotapulse.app.data.network.AntigravityWebScraper.decodeJsString("null"))
+        assertEquals("", com.quotapulse.app.data.network.AntigravityWebScraper.decodeJsString(null))
+    }
 }

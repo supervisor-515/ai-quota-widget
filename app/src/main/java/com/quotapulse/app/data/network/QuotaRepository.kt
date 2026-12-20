@@ -1,5 +1,6 @@
 package com.quotapulse.app.data.network
 
+import android.app.Activity
 import android.content.Context
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderQuota
@@ -32,7 +33,8 @@ data class RefreshStatus(
 /** Phone-only quota repository (no PC bridge): Codex OAuth/web, Claude web/OAuth, Antigravity web. */
 class QuotaRepository(
     private val context: Context,
-    val store: QuotaStore
+    val store: QuotaStore,
+    private val foregroundActivityProvider: () -> Activity? = { null }
 ) {
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -43,7 +45,7 @@ class QuotaRepository(
 
     private val codexDirectFetcher = CodexDirectFetcher(okHttpClient, store.secure)
     private val claudeDirectFetcher = ClaudeDirectFetcher(okHttpClient, store.secure)
-    private val agyWebScraper = AntigravityWebScraper(context.applicationContext)
+    private val agyWebScraper = AntigravityWebScraper(context.applicationContext, foregroundActivityProvider)
     val notificationManager = QuotaNotificationManager(context, store)
 
     /** Global refresh state so every surface (app, standby, notification) can show feedback. */

@@ -271,6 +271,9 @@ class WebLoginActivity : ComponentActivity() {
                                                 currentUrl = url
                                             }
                                             pageError = null
+                                            if (targetProvider == ProviderId.ANTIGRAVITY) {
+                                                view?.evaluateJavascript(AntigravityWebScraper.INSTALL_NETWORK_HOOK_JS, null)
+                                            }
                                         }
 
                                         override fun onPageCommitVisible(view: WebView?, url: String?) {
@@ -283,6 +286,9 @@ class WebLoginActivity : ComponentActivity() {
                                             firstFrameCommitted = true
                                             if (!url.isNullOrBlank()) {
                                                 currentUrl = url
+                                            }
+                                            if (targetProvider == ProviderId.ANTIGRAVITY) {
+                                                view?.evaluateJavascript(AntigravityWebScraper.INSTALL_NETWORK_HOOK_JS, null)
                                             }
                                             checkSession(view, url)
                                         }
@@ -405,24 +411,32 @@ class WebLoginActivity : ComponentActivity() {
                 if (wv != null && !isFinishing) {
                     val url = wv.url.orEmpty()
                     if (url.contains("antigravity.google.com")) {
+                        fun applyCandidate(parsed: ProviderQuota?) {
+                            if (parsed == null || parsed.windows.isEmpty()) return
+                            val prev = capturedAgyQuota
+                            val prevScore = prev?.let { it.windows.size * 10 + it.windows.count { w -> w.resetsAtEpochMs != null } * 20 } ?: -1
+                            val nextScore = parsed.windows.size * 10 + parsed.windows.count { w -> w.resetsAtEpochMs != null } * 20
+                            if (nextScore >= prevScore) {
+                                capturedAgyQuota = parsed
+                            }
+                            sessionDetected = true
+                            val best = capturedAgyQuota ?: parsed
+                            val g5w = best.windowFor(WindowKind.FIVE_HOUR, "Gemini")
+                            val g7w = best.windowFor(WindowKind.WEEKLY, "Gemini")
+                            val g5 = g5w?.remainingPercent?.roundToInt()
+                            val g7 = g7w?.remainingPercent?.roundToInt()
+                            val reset = g5w?.let { com.quotapulse.app.data.model.TimeFormatter.formatWindowReset(it) }.orEmpty()
+                            statusHint = getString(R.string.web_login_detected_agy, g5?.toString() ?: "--", g7?.toString() ?: "--", reset).trim()
+                        }
+
                         wv.evaluateJavascript(AntigravityWebScraper.EXTRACT_MODELS_TEXT_JS) { raw ->
-                            val text = decodeJsString(raw)
-                            val parsed = QuotaParsers.parseAntigravityWebPageText(text)
-                            if (parsed != null && parsed.windows.isNotEmpty()) {
-                                val prev = capturedAgyQuota
-                                val prevScore = prev?.let { it.windows.size * 10 + it.windows.count { w -> w.resetsAtEpochMs != null } * 20 } ?: -1
-                                val nextScore = parsed.windows.size * 10 + parsed.windows.count { w -> w.resetsAtEpochMs != null } * 20
-                                if (nextScore >= prevScore) {
-                                    capturedAgyQuota = parsed
-                                }
-                                sessionDetected = true
-                                val best = capturedAgyQuota ?: parsed
-                                val g5w = best.windowFor(WindowKind.FIVE_HOUR, "Gemini")
-                                val g7w = best.windowFor(WindowKind.WEEKLY, "Gemini")
-                                val g5 = g5w?.remainingPercent?.roundToInt()
-                                val g7 = g7w?.remainingPercent?.roundToInt()
-                                val reset = g5w?.let { com.quotapulse.app.data.model.TimeFormatter.formatWindowReset(it) }.orEmpty()
-                                statusHint = getString(R.string.web_login_detected_agy, g5?.toString() ?: "--", g7?.toString() ?: "--", reset).trim()
+                            val text = AntigravityWebScraper.decodeJsString(raw)
+                            applyCandidate(QuotaParsers.parseAntigravityWebPageText(text))
+                        }
+                        wv.evaluateJavascript(AntigravityWebScraper.READ_NETWORK_PAYLOADS_JS) { rawPayloads ->
+                            val payloadsJson = AntigravityWebScraper.decodeJsString(rawPayloads)
+                            if (payloadsJson.isNotBlank() && payloadsJson != "[]") {
+                                applyCandidate(QuotaParsers.parseAntigravityNetworkPayloads(payloadsJson))
                             }
                         }
                     }
@@ -551,20 +565,6 @@ class WebLoginActivity : ComponentActivity() {
         ProviderId.CODEX -> "GPT"
         ProviderId.CLAUDE -> "CLAUDE"
         ProviderId.ANTIGRAVITY -> "AGY"
-    }
-
-    private fun decodeJsString(raw: String?): String {
-        if (raw.isNullOrBlank() || raw == "null") return ""
-        val trimmed = raw.trim()
-        if (trimmed.length >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
-            return trimmed.substring(1, trimmed.length - 1)
-                .replace("\\n", "\n")
-                .replace("\\r", "")
-                .replace("\\t", "\t")
-                .replace("\\\"", "\"")
-                .replace("\\\\", "\\")
-        }
-        return trimmed
     }
 
     private fun extractCookieValue(cookieHeader: String, name: String): String? {

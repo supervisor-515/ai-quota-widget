@@ -597,10 +597,16 @@ object QuotaParsers {
     ): ProviderQuota? {
         if (pageText.isBlank()) return null
 
-        val lines = pageText.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val normalizedText = pageText
+            .replace('\u00A0', ' ')
+            .replace('\u202F', ' ')
+            .replace(Regex("""(\d+(?:\.\d+)?)\s*\n\s*%"""), "$1%")
+
+        val lines = normalizedText.lines().map { it.trim() }.filter { it.isNotBlank() }
         var planLabel: String? = null
         var currentGroup: String? = null
         var pendingKind: WindowKind? = null
+        var pendingIsUsed = false
         var pendingResetMs: Long? = null
         var pendingResetText: String? = null
         var lastCommittedId: String? = null
@@ -609,9 +615,16 @@ object QuotaParsers {
         val pctRegex = Regex("""(\d+(?:\.\d+)?)\s*%""")
         val planRegex = Regex("""(?:Your plan|내 플랜|현재 플랜|요금제)\s*[:：]\s*(.+)""", RegexOption.IGNORE_CASE)
 
-        fun commitWindow(group: String, kind: WindowKind, remainingPct: Double, resetMs: Long?, resetText: String?): String {
-            val clampedRem = remainingPct.coerceIn(0.0, 100.0)
-            val used = (100.0 - clampedRem).coerceIn(0.0, 100.0)
+        fun commitWindow(
+            group: String,
+            kind: WindowKind,
+            pctValue: Double,
+            isUsed: Boolean,
+            resetMs: Long?,
+            resetText: String?
+        ): String {
+            val clampedPct = pctValue.coerceIn(0.0, 100.0)
+            val used = (if (isUsed) clampedPct else 100.0 - clampedPct).coerceIn(0.0, 100.0)
             val id = "${group.lowercase().replace("/", "_")}_${if (kind == WindowKind.FIVE_HOUR) "5h" else "weekly"}"
             val label = "$group ${if (kind == WindowKind.FIVE_HOUR) "5h" else "주간"}"
             val existing = windows.firstOrNull { it.id == id }
@@ -656,14 +669,21 @@ object QuotaParsers {
             val isClaudeGptHeader =
                 (lower.contains("claude") && lower.contains("gpt")) ||
                     lower.startsWith("claude and gpt") ||
+                    lower.startsWith("claude & gpt") ||
+                    lower.startsWith("claude, gpt") ||
                     lower.startsWith("claude/gpt") ||
                     lower.startsWith("claude + gpt") ||
                     lower.startsWith("claude 및 gpt") ||
                     lower.startsWith("claude와 gpt") ||
+                    lower.startsWith("third-party model") ||
+                    lower.startsWith("partner model") ||
+                    lower.startsWith("서드파티 모델") ||
+                    lower.startsWith("파트너 모델") ||
                     (lower.contains("클로드") && lower.contains("gpt"))
             if (isClaudeGptHeader && !pctRegex.containsMatchIn(line)) {
                 currentGroup = "Claude/GPT"
                 pendingKind = null
+                pendingIsUsed = false
                 pendingResetMs = null
                 pendingResetText = null
                 lastCommittedId = null
@@ -674,12 +694,15 @@ object QuotaParsers {
                 (lower.startsWith("gemini model") ||
                     lower == "gemini" ||
                     lower.startsWith("gemini group") ||
+                    lower.startsWith("gemini quota") ||
+                    lower.startsWith("gemini usage") ||
                     lower.startsWith("gemini 모델") ||
                     lower.startsWith("제미나이")) &&
                     !lower.contains("claude") && !lower.contains("gpt")
             if (isGeminiHeader && !pctRegex.containsMatchIn(line)) {
                 currentGroup = "Gemini"
                 pendingKind = null
+                pendingIsUsed = false
                 pendingResetMs = null
                 pendingResetText = null
                 lastCommittedId = null
@@ -701,25 +724,46 @@ object QuotaParsers {
             val isWeeklyHeading = !isProseSentence && (
                 lower.contains("weekly limit") ||
                     lower.contains("weekly quota") ||
+                    lower.contains("weekly usage") ||
                     lower.contains("7-day limit") ||
                     lower.contains("7 day limit") ||
+                    lower.contains("7-day quota") ||
                     lower.contains("주간 한도") ||
                     lower.contains("주간 남은 한도") ||
                     lower.contains("남은 주간 한도") ||
-                    lower.contains("7일 한도")
+                    lower.contains("주간 사용량") ||
+                    lower.contains("7일 한도") ||
+                    lower == "weekly" ||
+                    lower == "주간"
                 )
             val isFiveHourHeading = !isProseSentence && (
                 lower.contains("five hour limit") ||
                     lower.contains("five-hour limit") ||
                     lower.contains("5-hour limit") ||
                     lower.contains("5 hour limit") ||
+                    lower.contains("5h limit") ||
+                    lower.contains("five hour quota") ||
+                    lower.contains("five-hour quota") ||
+                    lower.contains("5-hour quota") ||
+                    lower.contains("5-hour usage") ||
+                    lower.contains("five hour usage") ||
+                    lower.contains("session limit") ||
+                    lower.contains("session quota") ||
                     lower.contains("5시간 한도") ||
                     lower.contains("5시간 남은 한도") ||
-                    lower.contains("남은 5시간 한도")
+                    lower.contains("남은 5시간 한도") ||
+                    lower.contains("5시간 사용량") ||
+                    lower == "five hour" ||
+                    lower == "five-hour" ||
+                    lower == "5-hour" ||
+                    lower == "5 hour" ||
+                    lower == "5시간"
                 )
 
             if (isWeeklyHeading || isFiveHourHeading) {
                 pendingKind = if (isWeeklyHeading) WindowKind.WEEKLY else WindowKind.FIVE_HOUR
+                pendingIsUsed = (lower.contains("used") || lower.contains("사용됨")) &&
+                    !(lower.contains("remaining") || lower.contains("남음"))
                 pendingResetMs = null
                 pendingResetText = null
                 lastCommittedId = null
@@ -728,8 +772,9 @@ object QuotaParsers {
                     val pct = m.groupValues[1].toDoubleOrNull()
                     if (pct != null) {
                         val (rMs, rTxt) = extractResetTimeFromLine(line, nowEpochMs, zoneId)
-                        lastCommittedId = commitWindow(currentGroup, pendingKind!!, pct, rMs, rTxt)
+                        lastCommittedId = commitWindow(currentGroup, pendingKind!!, pct, pendingIsUsed, rMs, rTxt)
                         pendingKind = null
+                        pendingIsUsed = false
                     }
                 }
                 continue
@@ -749,8 +794,9 @@ object QuotaParsers {
                 pctRegex.find(line)?.let { m ->
                     val pct = m.groupValues[1].toDoubleOrNull()
                     if (pct != null) {
-                        lastCommittedId = commitWindow(currentGroup, pendingKind!!, pct, pendingResetMs, pendingResetText)
+                        lastCommittedId = commitWindow(currentGroup, pendingKind!!, pct, pendingIsUsed, pendingResetMs, pendingResetText)
                         pendingKind = null
+                        pendingIsUsed = false
                         pendingResetMs = null
                         pendingResetText = null
                     }
@@ -774,6 +820,199 @@ object QuotaParsers {
             updatedAtEpochMs = nowEpochMs,
             limitReached = windows.any { it.clampedUsedPercent >= 100.0 }
         )
+    }
+
+    /**
+     * Parses quota-related fetch/XHR payloads captured from https://antigravity.google.com/remote.
+     * Supports standard JSON (with optional XSSI prefix `)]}'`), `RetrieveUserQuotaSummary`
+     * `groups[] -> buckets[]` shapes, generic quota objects, and Google `batchexecute` arrays
+     * containing nested JSON strings.
+     */
+    fun parseAntigravityNetworkPayloads(
+        payloadsJson: String,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): ProviderQuota? {
+        if (payloadsJson.isBlank()) return null
+        val payloadArr = runCatching {
+            json.parseToJsonElement(payloadsJson) as? JsonArray
+        }.getOrNull() ?: return null
+
+        val windowsById = linkedMapOf<String, QuotaWindow>()
+        var planLabel: String? = null
+
+        fun recordWindow(w: QuotaWindow) {
+            val prev = windowsById[w.id]
+            if (prev == null || (prev.resetsAtEpochMs == null && w.resetsAtEpochMs != null)) {
+                windowsById[w.id] = if (prev != null && w.resetsAtEpochMs == null) {
+                    w.copy(resetsAtEpochMs = prev.resetsAtEpochMs, resetText = w.resetText ?: prev.resetText)
+                } else {
+                    w
+                }
+            }
+        }
+
+        fun extractFromJson(elem: JsonElement, groupHint: String?, depth: Int) {
+            if (depth > 8) return
+            when (elem) {
+                is JsonPrimitive -> {
+                    if (elem.isString) {
+                        val s = elem.content.trim()
+                        if (s.length >= 2 && (s.startsWith("{") || s.startsWith("[") || s.startsWith(")]}'"))) {
+                            val stripped = stripXssiPrefix(s)
+                            val nested = runCatching { json.parseToJsonElement(stripped) }.getOrNull()
+                            if (nested != null && nested != elem) {
+                                extractFromJson(nested, groupHint, depth + 1)
+                            }
+                        }
+                    }
+                }
+                is JsonArray -> {
+                    for (item in elem) {
+                        extractFromJson(item, groupHint, depth + 1)
+                    }
+                }
+                is JsonObject -> {
+                    if (planLabel == null) {
+                        val candidatePlan = elem.str("planLabel")
+                            ?: elem.str("planName")
+                            ?: elem.str("tierName")
+                            ?: elem.str("subscriptionTier")
+                        if (!candidatePlan.isNullOrBlank() && candidatePlan.length <= 40) {
+                            planLabel = candidatePlan
+                        }
+                    }
+
+                    // Shape 1: groups[] -> buckets[] (RetrieveUserQuotaSummary)
+                    val groupsArr = elem.arr("groups")
+                    if (groupsArr != null) {
+                        for (gElem in groupsArr) {
+                            val gObj = gElem as? JsonObject ?: continue
+                            val gName = normalizeAntigravityGroup(gObj.str("displayName") ?: gObj.str("name") ?: gObj.str("id") ?: groupHint)
+                            val buckets = gObj.arr("buckets")
+                            if (buckets != null) {
+                                for (bElem in buckets) {
+                                    val bObj = bElem as? JsonObject ?: continue
+                                    val bucketId = bObj.str("bucketId") ?: bObj.str("id") ?: ""
+                                    val displayName = bObj.str("displayName") ?: bObj.str("name") ?: bucketId
+                                    val remainingFrac = bObj.obj("remaining")?.num("remainingFraction")
+                                        ?: bObj.obj("remaining")?.num("remaining_fraction")
+                                        ?: bObj.num("remainingFraction")
+                                        ?: bObj.num("remaining_fraction")
+                                    val remainingPct = bObj.num("remainingPercent") ?: bObj.num("remaining_percent")
+                                    val usedPctDirect = bObj.num("usedPercent") ?: bObj.num("used_percent")
+                                    val usedPct = when {
+                                        remainingFrac != null -> (1.0 - remainingFrac.coerceIn(0.0, 1.0)) * 100.0
+                                        remainingPct != null -> 100.0 - remainingPct.coerceIn(0.0, 100.0)
+                                        usedPctDirect != null -> usedPctDirect.coerceIn(0.0, 100.0)
+                                        else -> continue
+                                    }
+                                    val kind = classifyWindowName("$bucketId $displayName", bObj.long("windowMinutes") ?: bObj.long("window_minutes"))
+                                    if (kind == WindowKind.OTHER) continue
+                                    val resetMs = bObj.timestampMs("resetTime")
+                                        ?: bObj.timestampMs("resetsAt")
+                                        ?: bObj.timestampMs("resets_at")
+                                    val id = "${gName.lowercase().replace("/", "_")}_${if (kind == WindowKind.FIVE_HOUR) "5h" else "weekly"}"
+                                    val label = "$gName ${if (kind == WindowKind.FIVE_HOUR) "5h" else "주간"}"
+                                    recordWindow(
+                                        QuotaWindow(
+                                            id = id,
+                                            label = label,
+                                            group = gName,
+                                            kind = kind,
+                                            usedPercent = usedPct.coerceIn(0.0, 100.0),
+                                            resetsAtEpochMs = resetMs,
+                                            resetText = bObj.str("description")
+                                        )
+                                    )
+                                }
+                            } else {
+                                extractFromJson(gObj, gName, depth + 1)
+                            }
+                        }
+                    }
+
+                    // Shape 2: generic quota object
+                    val remainingFrac = elem.obj("remaining")?.num("remainingFraction")
+                        ?: elem.obj("remaining")?.num("remaining_fraction")
+                        ?: elem.num("remainingFraction")
+                        ?: elem.num("remaining_fraction")
+                    val remainingPct = elem.num("remainingPercent") ?: elem.num("remaining_percent")
+                    val usedPctDirect = elem.num("usedPercent") ?: elem.num("used_percent")
+                    val usedPct = when {
+                        remainingFrac != null -> (1.0 - remainingFrac.coerceIn(0.0, 1.0)) * 100.0
+                        remainingPct != null -> 100.0 - remainingPct.coerceIn(0.0, 100.0)
+                        usedPctDirect != null -> usedPctDirect.coerceIn(0.0, 100.0)
+                        else -> null
+                    }
+                    if (usedPct != null) {
+                        val idStr = elem.str("bucketId") ?: elem.str("id") ?: ""
+                        val nameStr = elem.str("displayName") ?: elem.str("label") ?: elem.str("name") ?: ""
+                        val winMinutes = elem.long("windowMinutes") ?: elem.long("window_minutes")
+                        val kind = classifyWindowName("$idStr $nameStr", winMinutes)
+                        if (kind != WindowKind.OTHER) {
+                            val rawGroup = elem.str("group") ?: elem.str("modelGroup") ?: groupHint ?: "$idStr $nameStr"
+                            val gName = normalizeAntigravityGroup(rawGroup)
+                            val resetMs = elem.timestampMs("resetTime")
+                                ?: elem.timestampMs("resetsAt")
+                                ?: elem.timestampMs("resets_at")
+                            val id = "${gName.lowercase().replace("/", "_")}_${if (kind == WindowKind.FIVE_HOUR) "5h" else "weekly"}"
+                            val label = "$gName ${if (kind == WindowKind.FIVE_HOUR) "5h" else "주간"}"
+                            recordWindow(
+                                QuotaWindow(
+                                    id = id,
+                                    label = label,
+                                    group = gName,
+                                    kind = kind,
+                                    usedPercent = usedPct.coerceIn(0.0, 100.0),
+                                    resetsAtEpochMs = resetMs,
+                                    resetText = elem.str("description")
+                                )
+                            )
+                        }
+                    }
+
+                    val nextHint = elem.str("displayName")?.takeIf {
+                        it.contains("gemini", ignoreCase = true) ||
+                            it.contains("claude", ignoreCase = true) ||
+                            it.contains("gpt", ignoreCase = true)
+                    } ?: groupHint
+
+                    for ((key, value) in elem) {
+                        if (key == "groups") continue
+                        extractFromJson(value, nextHint, depth + 1)
+                    }
+                }
+            }
+        }
+
+        for (item in payloadArr) {
+            val raw = (item as? JsonPrimitive)?.contentOrNull ?: continue
+            val stripped = stripXssiPrefix(raw)
+            val parsed = runCatching { json.parseToJsonElement(stripped) }.getOrNull() ?: continue
+            extractFromJson(parsed, null, 0)
+        }
+
+        if (windowsById.isEmpty()) return null
+        val windows = windowsById.values.toList()
+        return ProviderQuota(
+            provider = ProviderId.ANTIGRAVITY,
+            status = ProviderStatus.OK,
+            planLabel = planLabel ?: "Antigravity",
+            sourceUsed = "agy-web",
+            windows = windows,
+            updatedAtEpochMs = nowEpochMs,
+            limitReached = windows.any { it.clampedUsedPercent >= 100.0 }
+        )
+    }
+
+    private fun stripXssiPrefix(raw: String): String {
+        val trimmed = raw.trimStart()
+        return if (trimmed.startsWith(")]}'")) {
+            val nl = trimmed.indexOf('\n')
+            if (nl >= 0) trimmed.substring(nl + 1).trimStart() else trimmed.removePrefix(")]}'").trimStart()
+        } else {
+            trimmed
+        }
     }
 
     /**
