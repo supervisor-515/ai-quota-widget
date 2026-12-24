@@ -327,6 +327,9 @@ class WebLoginActivity : ComponentActivity() {
                                             return true
                                         }
                                     }
+                                    if (targetProvider == ProviderId.ANTIGRAVITY) {
+                                        AntigravityWebScraper.installDocumentStartHook(this)
+                                    }
                                     loadUrl(startUrl)
                                 }
                             }

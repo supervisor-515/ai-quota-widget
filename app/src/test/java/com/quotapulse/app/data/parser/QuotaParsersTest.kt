@@ -536,4 +536,49 @@ class QuotaParsersTest {
         assertEquals("", com.quotapulse.app.data.network.AntigravityWebScraper.decodeJsString("null"))
         assertEquals("", com.quotapulse.app.data.network.AntigravityWebScraper.decodeJsString(null))
     }
+
+    private fun payloads(vararg bodies: String): String =
+        kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer(), bodies.toList())
+
+    @Test
+    fun parseAntigravityNetworkPayloads_readsSummaryBucketIds() {
+        val body = """{"groups":[{"buckets":[
+            {"bucketId":"gemini-argon-wtu-weekly","window":"weekly","remainingFraction":0.1,"resetTime":"2026-12-30T00:00:00Z"},
+            {"bucketId":"gemini-weekly","window":"weekly","remainingFraction":0.6,"resetTime":"2026-12-30T00:00:00Z"},
+            {"bucketId":"gemini-5h","window":"5h","resetTime":"2026-12-24T05:00:00Z"},
+            {"bucketId":"3p-weekly","window":"weekly","remainingFraction":0.9,"resetTime":"2026-12-30T00:00:00Z"},
+            {"bucketId":"3p-5h","window":"5h","disabled":true}
+        ]}]}"""
+        val quota = QuotaParsers.parseAntigravityNetworkPayloads(payloads(body))!!
+        assertEquals(3, quota.windows.size)
+        assertEquals(60.0, quota.windowFor(WindowKind.WEEKLY, "Gemini")!!.remainingPercent, 0.01)
+        assertEquals(0.0, quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!.remainingPercent, 0.01)
+        assertEquals(90.0, quota.windowFor(WindowKind.WEEKLY, "Claude/GPT")!!.remainingPercent, 0.01)
+    }
+
+    @Test
+    fun parseAntigravityWebPageText_handlesTypographicHyphenAndUsedSuffix() {
+        val quota = QuotaParsers.parseAntigravityWebPageText("Gemini Models\n5\u2011hour limit\n27% used")!!
+        assertEquals(73.0, quota.windowFor(WindowKind.FIVE_HOUR, "Gemini")!!.remainingPercent, 0.01)
+    }
+
+    @Test
+    fun modelsScreenDetection_ignoresMenuEntryAlone() {
+        val scraper = com.quotapulse.app.data.network.AntigravityWebScraper
+        assertEquals(false, scraper.isModelsScreenText("Settings\nGeneral\nModels & Usage"))
+        assertEquals(true, scraper.isModelsScreenText("Models & Usage\nYour plan: Google AI Pro"))
+    }
+
+    @Test
+    fun buildDiagnostic_dropsPageBehindSettingsAndMasksEmail() {
+        val report = com.quotapulse.app.data.network.AntigravityWebScraper.buildDiagnostic(
+            "QUOTA ROWS MISSING", "https://antigravity.google.com/remote?x=1",
+            "My private chat\nYour plan: Google AI Pro\nme@example.com\nNew layout",
+            payloads("""{"groups":[],"secret":"abc"}""")
+        )
+        assertEquals(false, report.contains("private chat"))
+        assertEquals(false, report.contains("me@example.com"))
+        assertEquals(false, report.contains("abc"))
+        assertEquals(true, report.contains("New layout"))
+    }
 }

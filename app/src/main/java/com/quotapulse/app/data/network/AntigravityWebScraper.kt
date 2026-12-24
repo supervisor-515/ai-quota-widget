@@ -15,6 +15,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.quotapulse.app.data.model.ProviderId
 import com.quotapulse.app.data.model.ProviderQuota
 import com.quotapulse.app.data.model.ProviderStatus
@@ -29,7 +31,7 @@ import kotlin.coroutines.resume
  * https://antigravity.google.com/remote Models & Usage settings page inside a WebView
  * reusing the user's logged-in CookieManager session.
  *
- * When a foreground Activity is available, attaches the WebView off-screen so Chromium's
+ * When a foreground Activity is available, attaches the WebView behind the app content so Chromium's
  * compositor, requestAnimationFrame, CSS transitions, and IntersectionObserver all run.
  * Also hooks fetch/XHR to capture quota JSON responses even if the DOM layout changes.
  */
@@ -48,7 +50,7 @@ class AntigravityWebScraper(
     }
 
     suspend fun fetch(): ProviderQuota {
-        val result = withTimeoutOrNull(30_000L) {
+        val result = withTimeoutOrNull(FETCH_TIMEOUT_MS) {
             scrapeOnMainThread()
         }
         return result ?: ProviderQuota(
@@ -116,14 +118,14 @@ class AntigravityWebScraper(
                     settings.userAgentString = buildChromeUserAgent(settings.userAgentString)
 
                     if (decorView != null) {
-                        alpha = 0.01f
-                        translationX = -(VIEW_W * 2).toFloat()
                         isClickable = false
                         isFocusable = false
                         isFocusableInTouchMode = false
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                        setOnTouchListener { _, _ -> false }
-                        decorView.addView(this, FrameLayout.LayoutParams(VIEW_W, VIEW_H))
+                        setOnTouchListener { _, _ -> true }
+                        // Index 0 = behind the opaque app content. Moving it off-screen instead leaves an empty
+                        // visible rect, and Chromium then throttles rendering so lazily mounted rows never appear.
+                        decorView.addView(this, 0, FrameLayout.LayoutParams(VIEW_W, VIEW_H))
                     } else {
                         measure(
                             View.MeasureSpec.makeMeasureSpec(VIEW_W, View.MeasureSpec.EXACTLY),
@@ -135,11 +137,14 @@ class AntigravityWebScraper(
                     resumeTimers()
                 }
                 webView = wv
+                installDocumentStartHook(wv)
 
                 var modelsClicks = 0
                 var settingsClicks = 0
                 var lastNavClickAttempt = -10
                 var attempts = 0
+                var reloaded = false
+                var lastPayloads = ""
                 var bestParsed: ProviderQuota? = null
                 var lastText = ""
 
@@ -155,8 +160,6 @@ class AntigravityWebScraper(
                 }
 
                 fun handlePollFailure(currentUrl: String) {
-                    val snippet = lastText.replace(Regex("\\s+"), " ").trim().take(300)
-                    Log.w(TAG, "AGY scrape failed url=$currentUrl text='$snippet'")
                     val lower = lastText.lowercase()
                     val errorMsg = when {
                         lastText.isBlank() -> "PAGE EMPTY"
@@ -170,6 +173,8 @@ class AntigravityWebScraper(
                             lower.contains("orchestrator") || lower.contains("models & usage") -> "QUOTA ROWS MISSING"
                         else -> "MODELS PAGE NOT FOUND"
                     }
+                    lastDiagnostic = buildDiagnostic(errorMsg, currentUrl, lastText, lastPayloads)
+                    Log.w(TAG, "AGY scrape failed: $errorMsg")
                     finishWith(
                         ProviderQuota(
                             provider = ProviderId.ANTIGRAVITY,
@@ -221,6 +226,7 @@ class AntigravityWebScraper(
                             wv.evaluateJavascript(READ_NETWORK_PAYLOADS_JS) { rawPayloads ->
                                 if (finished) return@evaluateJavascript
                                 val payloadsJson = decodeJsString(rawPayloads)
+                                lastPayloads = payloadsJson
                                 val netParsed = if (payloadsJson.isNotBlank() && payloadsJson != "[]") {
                                     QuotaParsers.parseAntigravityNetworkPayloads(payloadsJson)
                                 } else {
@@ -264,8 +270,18 @@ class AntigravityWebScraper(
                                     return@evaluateJavascript
                                 }
 
+                                // The deep link normally opens Models by itself. Clicking its tab again while the rows are
+                                // still loading remounts the screen and restarts the request, so once it is open only wait,
+                                // then reload the page a single time.
+                                val onModelsScreen = isModelsScreenText(text)
+                                if (onModelsScreen && currentBest == null && !reloaded && attempts >= RELOAD_ATTEMPT) {
+                                    reloaded = true
+                                    wv.loadUrl(MODELS_URL)
+                                }
+
                                 // Multi-step auto-navigation: try Models / Models & Usage tab, or open Settings first.
-                                val canClickNav = (attempts - lastNavClickAttempt) >= 2 &&
+                                val canClickNav = !onModelsScreen && attempts >= FIRST_NAV_ATTEMPT &&
+                                    (attempts - lastNavClickAttempt) >= 3 &&
                                     (modelsClicks < 3 || settingsClicks < 2)
                                 if (canClickNav && currentBest == null) {
                                     wv.evaluateJavascript(NAVIGATE_TO_MODELS_JS) { rawNav ->
@@ -353,10 +369,64 @@ class AntigravityWebScraper(
 
         private const val VIEW_W = 1280
         private const val VIEW_H = 4000
-        private const val MAX_ATTEMPTS = 22
+        private const val MAX_ATTEMPTS = 30
+        private const val FIRST_NAV_ATTEMPT = 4
+        private const val RELOAD_ATTEMPT = 14
+        private const val FETCH_TIMEOUT_MS = 45_000L
         private const val POLL_INTERVAL_MS = 1000L
 
         private val jsonDecoder = Json { isLenient = true }
+
+        /** Report of the last failed read, kept in memory only until the user copies it. */
+        @Volatile
+        var lastDiagnostic: String? = null
+            private set
+
+        /** Runs the hook before any page script, so the first quota response cannot be missed. */
+        fun installDocumentStartHook(webView: WebView) {
+            runCatching {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    WebViewCompat.addDocumentStartJavaScript(
+                        webView,
+                        INSTALL_NETWORK_HOOK_JS,
+                        setOf("https://antigravity.google.com")
+                    )
+                }
+            }
+        }
+
+        private val MODELS_SCREEN_MARKERS = listOf(
+            "your plan", "내 플랜", "현재 플랜", "limit remaining", "manage your model quota", "orchestrator settings"
+        )
+
+        /** True when the Models screen itself is open, not merely listed in the settings menu. */
+        fun isModelsScreenText(text: String): Boolean {
+            val lower = text.lowercase()
+            return MODELS_SCREEN_MARKERS.any { it in lower }
+        }
+
+        /**
+         * Text the user can share when reading fails. Only the part from the Models screen on is included:
+         * the page behind it can list conversation titles. Emails are masked and response bodies left out.
+         */
+        fun buildDiagnostic(error: String, url: String, pageText: String, payloadsJson: String): String {
+            val lines = pageText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            val start = lines.indexOfFirst { isModelsScreenText(it) }
+            val screen = if (start < 0) {
+                "(models screen not found, ${lines.size} lines)"
+            } else {
+                lines.drop(start).joinToString("\n")
+                    .replace(Regex("""[\w.+-]+@[\w-]+(?:\.[\w-]+)+"""), "<email>")
+                    .take(2500)
+            }
+            val payloads = runCatching { jsonDecoder.decodeFromString<List<String>>(payloadsJson) }.getOrDefault(emptyList())
+            val network = payloads.joinToString("\n") { body ->
+                val keys = listOf("remainingFraction", "gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly", "groups", "buckets")
+                    .filter { it in body }
+                "- ${body.length} chars: ${keys.joinToString()}"
+            }.ifEmpty { "(none)" }
+            return "AGY $error\nurl: ${url.substringBefore('?')}\n[network]\n$network\n[screen]\n$screen"
+        }
 
         /**
          * Decodes a JSON-encoded string returned from WebView.evaluateJavascript,
@@ -394,7 +464,7 @@ class AntigravityWebScraper(
                     if (window.__qpNetHooked) return 'already';
                     window.__qpNetHooked = true;
                     window.__qpNetPayloads = [];
-                    var MATCH = /remainingFraction|remaining_fraction|remainingPercent|remaining_percent|quotaInfo|quota_info|RetrieveUserQuotaSummary|weeklyLimit|weekly_limit|fiveHour|five_hour|resetTime|resetsAt|resets_at/i;
+                    var MATCH = /remainingFraction|remaining_fraction|remainingPercent|remaining_percent|quotaInfo|quota_info|RetrieveUserQuotaSummary|weeklyLimit|weekly_limit|fiveHour|five_hour|resetTime|resetsAt|resets_at|(?:gemini|3p)-(?:5h|weekly)/i;
                     function save(txt) {
                         if (!txt || typeof txt !== 'string') return;
                         if (window.__qpNetPayloads.length >= 12) return;

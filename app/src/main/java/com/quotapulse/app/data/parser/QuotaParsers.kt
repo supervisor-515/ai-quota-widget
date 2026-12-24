@@ -600,6 +600,7 @@ object QuotaParsers {
         val normalizedText = pageText
             .replace('\u00A0', ' ')
             .replace('\u202F', ' ')
+            .replace(Regex("[\u2010-\u2013]"), "-")
             .replace(Regex("""(\d+(?:\.\d+)?)\s*\n\s*%"""), "$1%")
 
         val lines = normalizedText.lines().map { it.trim() }.filter { it.isNotBlank() }
@@ -613,6 +614,7 @@ object QuotaParsers {
 
         val windows = mutableListOf<QuotaWindow>()
         val pctRegex = Regex("""(\d+(?:\.\d+)?)\s*%""")
+        val pctUsedRegex = Regex("""%\s*(?:used|사용(?!\s*가능))""", RegexOption.IGNORE_CASE)
         val planRegex = Regex("""(?:Your plan|내 플랜|현재 플랜|요금제)\s*[:：]\s*(.+)""", RegexOption.IGNORE_CASE)
 
         fun commitWindow(
@@ -794,7 +796,8 @@ object QuotaParsers {
                 pctRegex.find(line)?.let { m ->
                     val pct = m.groupValues[1].toDoubleOrNull()
                     if (pct != null) {
-                        lastCommittedId = commitWindow(currentGroup, pendingKind!!, pct, pendingIsUsed, pendingResetMs, pendingResetText)
+                        val isUsed = pendingIsUsed || pctUsedRegex.containsMatchIn(line)
+                        lastCommittedId = commitWindow(currentGroup, pendingKind!!, pct, isUsed, pendingResetMs, pendingResetText)
                         pendingKind = null
                         pendingIsUsed = false
                         pendingResetMs = null
@@ -894,6 +897,13 @@ object QuotaParsers {
                                     val bObj = bElem as? JsonObject ?: continue
                                     val bucketId = bObj.str("bucketId") ?: bObj.str("id") ?: ""
                                     val displayName = bObj.str("displayName") ?: bObj.str("name") ?: bucketId
+                                    // Argon has its own weekly pool; it must not stand in for the shared Gemini one.
+                                    if (bObj.bool("disabled") == true || bucketId.contains("argon", ignoreCase = true)) continue
+                                    val bucketGroup = when {
+                                        bucketId.startsWith("3p-") -> "Claude/GPT"
+                                        bucketId.startsWith("gemini-") -> "Gemini"
+                                        else -> gName
+                                    }
                                     val remainingFrac = bObj.obj("remaining")?.num("remainingFraction")
                                         ?: bObj.obj("remaining")?.num("remaining_fraction")
                                         ?: bObj.num("remainingFraction")
@@ -904,6 +914,9 @@ object QuotaParsers {
                                         remainingFrac != null -> (1.0 - remainingFrac.coerceIn(0.0, 1.0)) * 100.0
                                         remainingPct != null -> 100.0 - remainingPct.coerceIn(0.0, 100.0)
                                         usedPctDirect != null -> usedPctDirect.coerceIn(0.0, 100.0)
+                                        // Protobuf JSON omits zero values, so a known bucket without a fraction is used up.
+                                        bucketId in AGY_BUCKET_IDS && bObj["remainingAmount"] == null &&
+                                            bObj["remaining"] == null && bObj.timestampMs("resetTime") != null -> 100.0
                                         else -> continue
                                     }
                                     val kind = classifyWindowName("$bucketId $displayName", bObj.long("windowMinutes") ?: bObj.long("window_minutes"))
@@ -911,13 +924,13 @@ object QuotaParsers {
                                     val resetMs = bObj.timestampMs("resetTime")
                                         ?: bObj.timestampMs("resetsAt")
                                         ?: bObj.timestampMs("resets_at")
-                                    val id = "${gName.lowercase().replace("/", "_")}_${if (kind == WindowKind.FIVE_HOUR) "5h" else "weekly"}"
-                                    val label = "$gName ${if (kind == WindowKind.FIVE_HOUR) "5h" else "주간"}"
+                                    val id = "${bucketGroup.lowercase().replace("/", "_")}_${if (kind == WindowKind.FIVE_HOUR) "5h" else "weekly"}"
+                                    val label = "$bucketGroup ${if (kind == WindowKind.FIVE_HOUR) "5h" else "주간"}"
                                     recordWindow(
                                         QuotaWindow(
                                             id = id,
                                             label = label,
-                                            group = gName,
+                                            group = bucketGroup,
                                             kind = kind,
                                             usedPercent = usedPct.coerceIn(0.0, 100.0),
                                             resetsAtEpochMs = resetMs,
@@ -1004,6 +1017,8 @@ object QuotaParsers {
             limitReached = windows.any { it.clampedUsedPercent >= 100.0 }
         )
     }
+
+    private val AGY_BUCKET_IDS = setOf("gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly")
 
     private fun stripXssiPrefix(raw: String): String {
         val trimmed = raw.trimStart()

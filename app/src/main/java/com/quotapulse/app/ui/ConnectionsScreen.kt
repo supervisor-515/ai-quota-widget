@@ -23,7 +23,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -36,6 +38,7 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import com.quotapulse.app.data.model.ProviderStatus
 import com.quotapulse.app.data.model.QuotaSnapshot
+import com.quotapulse.app.data.network.AntigravityWebScraper
 import com.quotapulse.app.ui.components.Mono
 import com.quotapulse.app.ui.components.PillButton
 import com.quotapulse.app.ui.theme.Alert
@@ -60,6 +63,7 @@ fun ConnectionsScreen(
     onClearAntigravity: () -> Unit
 ) {
     var open by remember { mutableStateOf<ProviderId?>(null) }
+    val clipboard = LocalClipboardManager.current
     var callbackUrl by remember { mutableStateOf("") }
     var codexAccess by remember { mutableStateOf("") }
     var codexRefresh by remember { mutableStateOf("") }
@@ -147,6 +151,12 @@ fun ConnectionsScreen(
                 onLogin = { onLaunchWebLogin(ProviderId.ANTIGRAVITY) }
             ) {
                 PillButton(stringResource(R.string.connect_login_btn), { onLaunchWebLogin(ProviderId.ANTIGRAVITY) }, Modifier.fillMaxWidth(), primary = false)
+                val diagnostic = AntigravityWebScraper.lastDiagnostic
+                if (diagnostic != null && snapshot[ProviderId.ANTIGRAVITY].status != ProviderStatus.OK) {
+                    PillButton(stringResource(R.string.connect_copy_diagnostic), {
+                        clipboard.setText(AnnotatedString(diagnostic))
+                    }, Modifier.fillMaxWidth(), primary = false)
+                }
                 if (agyOn) {
                     Disconnect { onClearAntigravity(); open = null }
                 }
